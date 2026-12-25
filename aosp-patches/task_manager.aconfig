@@ -1,0 +1,14 @@
+# DRAFT — Uncompiled AOSP aconfig flag declaration (trunk-stable requirement).
+# Recommended target path in AOSP: packages/SystemUI/aconfig/task_manager.aconfig
+# Verify with `m` + `atest` on a Linux AOSP checkout before uploading to Gerrit.
+
+package: "com.android.systemui.taskmanager.flags"
+container: "system"
+
+flag {
+    name: "native_task_manager"
+    namespace: "systemui"
+    description: "Extends Android's native Task Manager with live CPU, RAM, hidden-job attribution, and safe Stop controls."
+    # TODO: Replace with a real Buganizer issue ID before uploading to AOSP Gerrit.
+    bug: "000000000"
+}

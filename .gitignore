@@ -1,0 +1,10 @@
+out/
+*.class
+*.log
+*.apk
+*.aab
+*.jks
+*.keystore
+key.properties
+.DS_Store
+Thumbs.db
