@@ -1,0 +1,16 @@
+<!-- DRAFT — Uncompiled AOSP permission & privapp-permissions snippets.
+     1. Permission declaration goes into: frameworks/base/core/res/AndroidManifest.xml
+     2. Privileged allowlist goes into:   frameworks/base/data/etc/com.android.systemui.xml
+        (or packages/apps/Settings/privapp-permissions-settings.xml)
+-->
+
+<!-- 1. Narrow read-only telemetry permission (safer than android.permission.DUMP) -->
+<permission android:name="android.permission.MONITOR_TASKS"
+    android:protectionLevel="signature|privileged" />
+
+<!-- 2. Privileged allowlist entry for SystemUI / Settings -->
+<privapp-permissions package="com.android.systemui">
+    <permission name="android.permission.MONITOR_TASKS" />
+    <!-- Already held/used by FgsManagerController.kt on platform builds -->
+    <permission name="android.permission.FORCE_STOP_PACKAGES" />
+</privapp-permissions>

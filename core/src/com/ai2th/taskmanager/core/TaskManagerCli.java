@@ -1,13 +1,16 @@
 package com.ai2th.taskmanager.core;
 
 import com.ai2th.taskmanager.core.TaskModels.ActiveServiceInfo;
+import com.ai2th.taskmanager.core.TaskModels.AlarmStats;
 import com.ai2th.taskmanager.core.TaskModels.AppTaskSummary;
+import com.ai2th.taskmanager.core.TaskModels.DeviceSecurityPosture;
 import com.ai2th.taskmanager.core.TaskModels.MemorySummary;
 import com.ai2th.taskmanager.core.TaskModels.PackageMetadata;
 import com.ai2th.taskmanager.core.TaskModels.ProcessEntry;
 import com.ai2th.taskmanager.core.TaskModels.ScheduledJobInfo;
 import com.ai2th.taskmanager.core.TaskModels.SortMode;
 import com.ai2th.taskmanager.core.TaskModels.TaskSnapshot;
+import com.ai2th.taskmanager.core.TaskModels.WakeLockInfo;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -20,16 +23,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Windows/Mac-style read-only CLI Task Manager preview over adb, with full
- * app/process/service/job tracing and dry-run safe stop.
- *
- * Usage:
- *   --sort=cpu|ram|jobs|risk   Sort table (default: cpu)
- *   --limit=N                  Rows to display (default: 20, must be >= 1)
- *   --all                      Include kernel threads & native daemons
- *   --trace=<package>          Trace every process, service, and job back to <package>
- *   --stop=<package>           Dry-run safe stop check (add --confirm to actually stop)
- *   --help                     Show usage without invoking adb
+ * Production-grade CLI Security Task Manager over adb.
+ * Mirrors the exact logic of AOSP's proposed TaskManagerService.
  */
 public final class TaskManagerCli {
     // Prevents shell metacharacter injection when invoking `adb shell am force-stop`.
@@ -42,6 +37,9 @@ public final class TaskManagerCli {
     public static void main(String[] args) throws Exception {
         boolean includeInternals = false;
         boolean confirmStop = false;
+        boolean auditMode = false;
+        boolean jsonMode = false;
+        int watchSeconds = 0;
         int limit = 20;
         SortMode sortMode = SortMode.CPU;
         String tracePkg = null;
@@ -55,6 +53,23 @@ public final class TaskManagerCli {
                 includeInternals = true;
             } else if ("--confirm".equals(arg)) {
                 confirmStop = true;
+            } else if ("--audit".equals(arg)) {
+                auditMode = true;
+            } else if ("--json".equals(arg)) {
+                jsonMode = true;
+            } else if ("--watch".equals(arg)) {
+                watchSeconds = 3;
+            } else if (arg.startsWith("--watch=")) {
+                try {
+                    watchSeconds = Integer.parseInt(arg.substring("--watch=".length()));
+                } catch (NumberFormatException ex) {
+                    System.err.println("ERROR: Invalid --watch interval: " + arg);
+                    System.exit(1);
+                }
+                if (watchSeconds < 1) {
+                    System.err.println("ERROR: --watch interval must be >= 1 second.");
+                    System.exit(1);
+                }
             } else if (arg.startsWith("--limit=")) {
                 try {
                     limit = Integer.parseInt(arg.substring("--limit=".length()));
@@ -71,7 +86,7 @@ public final class TaskManagerCli {
                 try {
                     sortMode = SortMode.valueOf(rawSort);
                 } catch (IllegalArgumentException ex) {
-                    System.err.println("ERROR: Unknown --sort mode '" + rawSort + "'. Use cpu, ram, jobs, or risk.");
+                    System.err.println("ERROR: Unknown --sort mode '" + rawSort + "'. Use cpu, ram, jobs, risk, or score.");
                     System.exit(1);
                 }
             } else if (arg.startsWith("--trace=")) {
@@ -93,12 +108,73 @@ public final class TaskManagerCli {
             }
         }
 
+        if (auditMode && sortMode == SortMode.CPU) {
+            sortMode = SortMode.SCORE;
+        }
+
+        do {
+            TaskSnapshot snapshot = captureSnapshot(includeInternals, sortMode);
+            if (jsonMode) {
+                System.out.print(JsonFormatter.toJson(snapshot, limit));
+                return;
+            }
+            if (tracePkg != null) {
+                printTrace(snapshot, tracePkg);
+                return;
+            }
+            if (stopPkg != null) {
+                handleStop(snapshot, stopPkg, confirmStop);
+                return;
+            }
+            if (watchSeconds > 0) {
+                System.out.println("\n--- Refresh (" + java.time.LocalTime.now().withNano(0) + ") ---");
+            }
+            if (auditMode) {
+                printAudit(snapshot, limit);
+            } else {
+                printOverview(snapshot, sortMode, limit, includeInternals);
+            }
+            if (watchSeconds > 0) {
+                Thread.sleep(watchSeconds * 1000L);
+            }
+        } while (watchSeconds > 0);
+    }
+
+    private static TaskSnapshot captureSnapshot(boolean includeInternals, SortMode sortMode)
+            throws IOException, InterruptedException {
         String cpuRaw = runAdb("shell", "dumpsys", "cpuinfo");
         String memRaw = runAdb("shell", "dumpsys", "meminfo");
         String svcRaw = runAdb("shell", "dumpsys", "activity", "services");
         String jobRaw = runAdb("shell", "dumpsys", "jobscheduler");
         String pmSysRaw = runAdb("shell", "pm", "list", "packages", "-s");
         String pmMetaRaw = runAdb("shell", "pm", "list", "packages", "-i", "-U");
+
+        // Security surfaces (best-effort so older/restricted Android builds still work).
+        String a11yRaw = runAdbBestEffort("shell", "settings", "get", "secure", "enabled_accessibility_services");
+        String notifRaw = runAdbBestEffort("shell", "settings", "get", "secure", "enabled_notification_listeners");
+        String adminRaw = runAdbBestEffort("shell", "dumpsys", "device_policy");
+        String overlayRaw = runAdbBestEffort("shell", "cmd", "appops", "query-op", "SYSTEM_ALERT_WINDOW", "allow");
+        String cameraRaw = runAdbBestEffort("shell", "cmd", "appops", "query-op", "CAMERA", "allow");
+        String micRaw = runAdbBestEffort("shell", "cmd", "appops", "query-op", "RECORD_AUDIO", "allow");
+        String smsRaw = runAdbBestEffort("shell", "cmd", "appops", "query-op", "READ_SMS", "allow");
+        String powerRaw = runAdbBestEffort("shell", "dumpsys", "power");
+        String alarmRaw = runAdbBestEffort("shell", "dumpsys", "alarm");
+
+        var powerInfo = SecurityAuditParser.parsePowerInfo(powerRaw);
+        var alarmInfo = SecurityAuditParser.parseAlarmInfo(alarmRaw);
+        DeviceSecurityPosture posture = new DeviceSecurityPosture(
+                powerInfo.wakefulness(),
+                SecurityAuditParser.parseComponentPackages(a11yRaw),
+                SecurityAuditParser.parseComponentPackages(notifRaw),
+                SecurityAuditParser.parseDeviceAdminPackages(adminRaw),
+                SecurityAuditParser.parsePackageLines(overlayRaw),
+                SecurityAuditParser.parsePackageLines(cameraRaw),
+                SecurityAuditParser.parsePackageLines(micRaw),
+                SecurityAuditParser.parsePackageLines(smsRaw),
+                powerInfo.wakeLocks(),
+                alarmInfo.alarmStatsByPackage(),
+                alarmInfo.pendingAlarmsByUid()
+        );
 
         TelemetryParser.ParsedCpuInfo cpuInfo = TelemetryParser.parseCpuInfo(cpuRaw);
         MemorySummary memSummary = TelemetryParser.parseMemorySummary(memRaw);
@@ -108,7 +184,7 @@ public final class TaskManagerCli {
         Set<String> systemPackages = TelemetryParser.parseSystemPackageNames(pmSysRaw);
         Map<String, PackageMetadata> packages = TelemetryParser.parsePackages(pmMetaRaw, systemPackages);
 
-        TaskSnapshot snapshot = TaskAggregator.aggregate(
+        return TaskAggregator.aggregate(
                 cpuInfo.windowDescription(),
                 cpuInfo.loadAverage(),
                 memSummary,
@@ -116,21 +192,11 @@ public final class TaskManagerCli {
                 memSamples,
                 activeServices,
                 scheduledJobs,
+                posture,
                 packages,
                 includeInternals,
                 sortMode
         );
-
-        if (tracePkg != null) {
-            printTrace(snapshot, tracePkg);
-            return;
-        }
-        if (stopPkg != null) {
-            handleStop(snapshot, stopPkg, confirmStop);
-            return;
-        }
-
-        printOverview(snapshot, sortMode, limit, includeInternals);
     }
 
     static boolean isValidPackageName(String pkg) {
@@ -140,19 +206,22 @@ public final class TaskManagerCli {
     private static void printUsage() {
         System.out.println("""
                 Usage: java -cp out com.ai2th.taskmanager.core.TaskManagerCli [options]
-                  --sort=cpu|ram|jobs|risk   Sort table (default: cpu)
-                  --limit=N                  Rows to display (default: 20)
-                  --all                      Include kernel threads & native daemons
-                  --trace=<package>          Trace every process, service, and job back to <package>
-                  --stop=<package>           Dry-run safe stop check (add --confirm to execute)
-                  --help                     Show this help message
+                  --sort=cpu|ram|jobs|risk|score   Sort table (default: cpu; score in --audit)
+                  --limit=N                        Rows to display (default: 20)
+                  --all                            Include kernel threads & native daemons
+                  --audit                          Security posture & threat-score audit report
+                  --json                           Emit structured JSON snapshot
+                  --watch[=seconds]                Continuously monitor every N seconds (default: 3)
+                  --trace=<package>                Forensic trace of processes, services, jobs, wakelocks, alarms
+                  --stop=<package>                 Dry-run safe stop check (add --confirm to execute)
+                  --help                           Show this help message
                 """);
     }
 
     private static void printOverview(TaskSnapshot snapshot, SortMode sortMode, int limit, boolean includeInternals) {
         MemorySummary m = snapshot.memorySummary();
-        System.out.println("=== Android Native Task Manager (Core Preview) ===");
-        System.out.println("Load Average : " + snapshot.loadAverage());
+        System.out.println("=== Android Native Security Task Manager ===");
+        System.out.println("Load Average : " + snapshot.loadAverage() + " | Wakefulness: " + snapshot.securityPosture().wakefulness());
         System.out.println("CPU Window   : " + snapshot.windowDescription());
         if (m != null && m.totalRamKb() > 0) {
             if (m.trueFreeRamKb() > 0 || m.cachedTotalKb() > 0) {
@@ -169,8 +238,8 @@ public final class TaskManagerCli {
                 + Math.min(limit, snapshot.apps().size()) + " of " + snapshot.apps().size()
                 + (includeInternals ? " (including kernel/native)" : " (apps & core system)"));
         System.out.println();
-        System.out.printf("%-6s %-8s %-6s %-8s %-12s %-16s %-34s %-20s %s%n",
-                "CPU%", "RAM(MB)", "RAM%", "SVC/JOB", "KIND", "SAFETY", "PACKAGE", "INSTALLER", "RISKS");
+        System.out.printf("%-5s %-8s %-6s %-8s %-7s %-12s %-16s %-32s %s%n",
+                "SCORE", "CPU%", "RAM%", "RAM(MB)", "SVC/JOB", "KIND", "SAFETY", "PACKAGE", "RISKS");
         System.out.println("-".repeat(142));
 
         int count = 0;
@@ -178,9 +247,6 @@ public final class TaskManagerCli {
             if (count++ >= limit) {
                 break;
             }
-            String installer = app.installerPackage() == null
-                    ? (app.isSystemApp() ? "(preinstalled)" : "(none/unknown)")
-                    : app.installerPackage();
             String risks = app.riskFlags().isEmpty()
                     ? "-"
                     : app.riskFlags().stream().map(Enum::name).sorted().collect(Collectors.joining(","));
@@ -189,16 +255,52 @@ public final class TaskManagerCli {
                     : app.displayName();
             String svcJob = app.activeServices().size() + "/" + app.scheduledJobs().size();
 
-            System.out.printf("%-6.1f %-8.1f %-6.1f %-8s %-12s %-16s %-34s %-20s %s%n",
+            System.out.printf("%-5d %-8.1f %-6.1f %-8.1f %-7s %-12s %-16s %-32s %s%n",
+                    app.riskAssessment().score(),
                     app.totalCpuPercent(),
-                    app.totalRssKb() / 1024.0,
                     app.ramPercent(),
+                    app.totalRssKb() / 1024.0,
                     svcJob,
                     app.kind(),
                     app.safetyLevel(),
-                    truncate(pkgLabel, 34),
-                    truncate(installer, 20),
+                    truncate(pkgLabel, 32),
                     risks);
+        }
+    }
+
+    private static void printAudit(TaskSnapshot snapshot, int limit) {
+        DeviceSecurityPosture p = snapshot.securityPosture();
+        System.out.println("=== Android Security Posture Audit ===");
+        System.out.println("Wakefulness            : " + p.wakefulness());
+        System.out.println("Accessibility Services : " + formatSet(p.accessibilityPackages()));
+        System.out.println("Notification Listeners : " + formatSet(p.notificationListenerPackages()));
+        System.out.println("Device Admins          : " + formatSet(p.deviceAdminPackages()));
+        System.out.println("Overlay Allowed Apps   : " + p.overlayPackages().size() + " app(s)");
+        System.out.println("Active CPU WakeLocks   : " + p.wakeLocks().size());
+        System.out.println();
+        System.out.println("Top Risk-Scored Running Apps (0–100):");
+        System.out.println("-".repeat(110));
+
+        int shown = 0;
+        for (AppTaskSummary app : snapshot.apps()) {
+            if (app.riskAssessment().score() == 0) {
+                continue;
+            }
+            if (shown++ >= limit) {
+                break;
+            }
+            System.out.printf("[%3d %-8s] %s (%s, installer=%s)%n",
+                    app.riskAssessment().score(),
+                    app.riskAssessment().severity(),
+                    app.displayName(),
+                    app.kind(),
+                    app.installerPackage() != null ? app.installerPackage() : "none/unknown");
+            for (String reason : app.riskAssessment().reasons()) {
+                System.out.println("      " + reason);
+            }
+        }
+        if (shown == 0) {
+            System.out.println("  No risk-flagged running apps detected.");
         }
     }
 
@@ -210,14 +312,17 @@ public final class TaskManagerCli {
         }
         AppTaskSummary app = opt.get();
         SafeStopPolicy.StopCheck stop = SafeStopPolicy.evaluate(app);
-        System.out.println("=== Application Trace: " + app.displayName() + " ===");
+        System.out.println("=== Forensic Application Trace: " + app.displayName() + " ===");
         System.out.println("UID / Kind   : " + app.uid() + " / " + app.kind() + (app.isSystemApp() ? " (system)" : " (user)"));
         System.out.println("Installer    : " + (app.installerPackage() != null ? app.installerPackage() : "(none/unknown)"));
         System.out.printf("Totals       : %.1f%% CPU (user %.1f%%, kernel %.1f%%) | %.1f MB RAM (%.1f%% of total)%n",
                 app.totalCpuPercent(), app.totalCpuUserPercent(), app.totalCpuKernelPercent(),
                 app.totalRssKb() / 1024.0, app.ramPercent());
+        System.out.println("Risk Score   : " + app.riskAssessment().score() + "/100 (" + app.riskAssessment().severity() + ")");
+        for (String reason : app.riskAssessment().reasons()) {
+            System.out.println("               " + reason);
+        }
         System.out.println("Stop Policy  : " + stop.decision() + " — " + stop.reason());
-        System.out.println("Risk Flags   : " + (app.riskFlags().isEmpty() ? "none" : app.riskFlags()));
 
         System.out.println("\nProcesses (" + app.processes().size() + "):");
         for (ProcessEntry p : app.processes()) {
@@ -243,6 +348,16 @@ public final class TaskManagerCli {
             System.out.printf("  [%s] #%s %s%n",
                     j.isActive() ? "ACTIVE" : "IDLE", j.jobId(), j.component());
         }
+
+        System.out.println("\nWakeLocks (" + app.wakeLocks().size() + "):");
+        for (WakeLockInfo wl : app.wakeLocks()) {
+            System.out.printf("  [%s] '%s' (uid=%d pid=%d)%n", wl.type(), wl.tag(), wl.uid(), wl.pid());
+        }
+
+        AlarmStats alarms = app.alarmStats();
+        System.out.println("\nAlarm Activity: " + (alarms == null
+                ? "none recorded"
+                : alarms.wakeupCount() + " wakeups / " + alarms.totalAlarms() + " total / " + alarms.pendingAlarms() + " pending"));
     }
 
     private static void handleStop(TaskSnapshot snapshot, String packageName, boolean confirm) throws Exception {
@@ -263,6 +378,14 @@ public final class TaskManagerCli {
         System.out.println("STOPPED: Executed force-stop on " + packageName + ".");
     }
 
+    private static String runAdbBestEffort(String... command) {
+        try {
+            return runAdb(command);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
     private static String runAdb(String... command) throws IOException, InterruptedException {
         String[] full = new String[command.length + 1];
         full[0] = "adb";
@@ -275,6 +398,10 @@ public final class TaskManagerCli {
             throw new IllegalStateException("adb failed (" + exit + "): " + stderr);
         }
         return stdout;
+    }
+
+    private static String formatSet(Set<String> items) {
+        return items.isEmpty() ? "none" : String.join(", ", items);
     }
 
     private static double kbToGb(long kb) {

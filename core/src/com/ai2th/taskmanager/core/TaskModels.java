@@ -3,10 +3,11 @@ package com.ai2th.taskmanager.core;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
- * Core data models for the Android Native Task Manager.
+ * Core data models for the Android Native Security Task Manager.
  * Designed as pure Java so the logic can be unit-tested standalone and ported
  * cleanly into AOSP's system_server (TaskManagerService).
  */
@@ -17,7 +18,8 @@ public final class TaskModels {
         CPU,
         RAM,
         JOBS,
-        RISK
+        RISK,
+        SCORE
     }
 
     public enum ProcessKind {
@@ -37,6 +39,14 @@ public final class TaskModels {
         STOPPABLE
     }
 
+    public enum RiskSeverity {
+        CLEAN,
+        LOW,
+        MEDIUM,
+        HIGH,
+        CRITICAL
+    }
+
     public enum RiskFlag {
         /** Background (non-foreground) process using elevated CPU (>= 5%). */
         HIGH_CPU_BACKGROUND,
@@ -47,7 +57,21 @@ public final class TaskModels {
         /** High kernel-mode CPU share (>= 2x user CPU and >= 2% total) worth inspecting. */
         ELEVATED_KERNEL_CPU,
         /** App has many registered/active background jobs (>= 5). */
-        MANY_BACKGROUND_JOBS
+        MANY_BACKGROUND_JOBS,
+        /** App holds an active Accessibility Service (top trojan/stalkerware vector). */
+        ACCESSIBILITY_SERVICE_ACTIVE,
+        /** App can read all notifications including 2FA OTPs and private messages. */
+        NOTIFICATION_LISTENER_ACTIVE,
+        /** App has active Device Admin privileges (can block uninstallation). */
+        DEVICE_ADMIN_ACTIVE,
+        /** App is allowed to draw overlays over other apps (tapjacking risk). */
+        OVERLAY_ALLOWED,
+        /** App currently holds a CPU WakeLock (keeps CPU awake with screen off). */
+        HOLDING_WAKELOCK,
+        /** App schedules excessive background wake-up alarms. */
+        EXCESSIVE_WAKEUP_ALARMS,
+        /** Non-system app granted sensitive sensor/messaging AppOps (camera/mic/SMS). */
+        SENSITIVE_APPOPS_GRANTED
     }
 
     public record MemorySummary(
@@ -86,6 +110,65 @@ public final class TaskModels {
             String component,
             boolean isActive
     ) {}
+
+    public record WakeLockInfo(
+            String type,
+            String tag,
+            int uid,
+            int pid,
+            String ownerPackage
+    ) {}
+
+    public record AlarmStats(
+            String packageName,
+            int uid,
+            int wakeupCount,
+            int totalAlarms,
+            int pendingAlarms
+    ) {}
+
+    public record DeviceSecurityPosture(
+            String wakefulness,
+            Set<String> accessibilityPackages,
+            Set<String> notificationListenerPackages,
+            Set<String> deviceAdminPackages,
+            Set<String> overlayPackages,
+            Set<String> cameraAllowedPackages,
+            Set<String> micAllowedPackages,
+            Set<String> smsAllowedPackages,
+            List<WakeLockInfo> wakeLocks,
+            Map<String, AlarmStats> alarmStatsByPackage,
+            Map<Integer, Integer> pendingAlarmsByUid
+    ) {
+        public DeviceSecurityPosture {
+            accessibilityPackages = Set.copyOf(accessibilityPackages);
+            notificationListenerPackages = Set.copyOf(notificationListenerPackages);
+            deviceAdminPackages = Set.copyOf(deviceAdminPackages);
+            overlayPackages = Set.copyOf(overlayPackages);
+            cameraAllowedPackages = Set.copyOf(cameraAllowedPackages);
+            micAllowedPackages = Set.copyOf(micAllowedPackages);
+            smsAllowedPackages = Set.copyOf(smsAllowedPackages);
+            wakeLocks = List.copyOf(wakeLocks);
+            alarmStatsByPackage = Map.copyOf(alarmStatsByPackage);
+            pendingAlarmsByUid = Map.copyOf(pendingAlarmsByUid);
+        }
+
+        public static DeviceSecurityPosture empty() {
+            return new DeviceSecurityPosture(
+                    "unknown", Set.of(), Set.of(), Set.of(), Set.of(),
+                    Set.of(), Set.of(), Set.of(), List.of(), Map.of(), Map.of());
+        }
+    }
+
+    public record RiskAssessment(
+            int score,
+            RiskSeverity severity,
+            List<String> reasons
+    ) {
+        public RiskAssessment {
+            reasons = List.copyOf(reasons);
+        }
+    }
 
     public record RawCpuSample(
             int pid,
@@ -149,9 +232,12 @@ public final class TaskModels {
             ProcessKind kind,
             SafetyLevel safetyLevel,
             Set<RiskFlag> riskFlags,
+            RiskAssessment riskAssessment,
             List<ProcessEntry> processes,
             List<ActiveServiceInfo> activeServices,
-            List<ScheduledJobInfo> scheduledJobs
+            List<ScheduledJobInfo> scheduledJobs,
+            List<WakeLockInfo> wakeLocks,
+            AlarmStats alarmStats
     ) {
         public AppTaskSummary {
             riskFlags = Collections.unmodifiableSet(
@@ -159,6 +245,7 @@ public final class TaskModels {
             processes = List.copyOf(processes);
             activeServices = List.copyOf(activeServices);
             scheduledJobs = List.copyOf(scheduledJobs);
+            wakeLocks = List.copyOf(wakeLocks);
         }
 
         public int activeJobCount() {
@@ -181,6 +268,7 @@ public final class TaskModels {
             String windowDescription,
             String loadAverage,
             MemorySummary memorySummary,
+            DeviceSecurityPosture securityPosture,
             List<AppTaskSummary> apps
     ) {
         public TaskSnapshot {

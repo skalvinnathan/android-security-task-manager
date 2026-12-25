@@ -1,0 +1,17 @@
+// DRAFT — Uncompiled AOSP Soong build snippet for reference.
+// Shows the modules wired when integrating TaskManagerService into frameworks/base.
+// Verify with `m` + `atest` on a Linux AOSP checkout before uploading to Gerrit.
+
+aconfig_declarations {
+    name: "taskmanager_aconfig_flags",
+    package: "com.android.systemui.taskmanager.flags",
+    container: "system",
+    srcs: [
+        "task_manager.aconfig",
+    ],
+}
+
+java_aconfig_library {
+    name: "taskmanager_aconfig_flags_lib",
+    aconfig_declarations: "taskmanager_aconfig_flags",
+}

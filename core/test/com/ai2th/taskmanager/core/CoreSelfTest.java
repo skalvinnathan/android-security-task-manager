@@ -2,11 +2,14 @@ package com.ai2th.taskmanager.core;
 
 import com.ai2th.taskmanager.core.TaskModels.ActiveServiceInfo;
 import com.ai2th.taskmanager.core.TaskModels.AppTaskSummary;
+import com.ai2th.taskmanager.core.TaskModels.DeviceSecurityPosture;
 import com.ai2th.taskmanager.core.TaskModels.MemorySummary;
 import com.ai2th.taskmanager.core.TaskModels.PackageMetadata;
 import com.ai2th.taskmanager.core.TaskModels.ProcessKind;
 import com.ai2th.taskmanager.core.TaskModels.RawMemSample;
+import com.ai2th.taskmanager.core.TaskModels.RiskAssessment;
 import com.ai2th.taskmanager.core.TaskModels.RiskFlag;
+import com.ai2th.taskmanager.core.TaskModels.RiskSeverity;
 import com.ai2th.taskmanager.core.TaskModels.SafetyLevel;
 import com.ai2th.taskmanager.core.TaskModels.ScheduledJobInfo;
 import com.ai2th.taskmanager.core.TaskModels.SortMode;
@@ -36,6 +39,10 @@ public final class CoreSelfTest {
         testJobSchedulerExactActiveMatchAndEmailRedaction();
         testSafeStopPolicyDecisionsAndPrivilegedUids();
         testPackageNameValidationBlocksShellInjection();
+        testSecurityAuditParsers();
+        testRiskScorerCompoundThreatsAndSystemWeighting();
+        testAggregatorScoreSortAndSecurityAttribution();
+        testJsonFormatterEscaping();
 
         System.out.println("PASS: " + passed + " assertion groups succeeded.");
     }
@@ -346,24 +353,30 @@ public final class CoreSelfTest {
     private static void testSafeStopPolicyDecisionsAndPrivilegedUids() {
         AppTaskSummary sys = new AppTaskSummary("system_server", "system_server", 1000, null,
                 10, 5, 5, 400000, 7.0, 1, true, false, ProcessKind.CORE_SYSTEM,
-                SafetyLevel.PROTECTED, Set.of(), List.of(), List.of(), List.of());
+                SafetyLevel.PROTECTED, Set.of(), new RiskAssessment(0, RiskSeverity.CLEAN, List.of()),
+                List.of(), List.of(), List.of(), List.of(), null);
         assertEquals(SafeStopPolicy.Decision.BLOCKED, SafeStopPolicy.evaluate(sys).decision(), "core system blocked");
 
         AppTaskSummary sneakyUid0 = new AppTaskSummary("com.fake.user", "com.fake.user", 0, null,
                 1, 0.5, 0.5, 10000, 0.1, 1, false, false, ProcessKind.USER_APP,
-                SafetyLevel.STOPPABLE, Set.of(), List.of(), List.of(), List.of());
+                SafetyLevel.STOPPABLE, Set.of(), new RiskAssessment(0, RiskSeverity.CLEAN, List.of()),
+                List.of(), List.of(), List.of(), List.of(), null);
         assertEquals(SafeStopPolicy.Decision.BLOCKED, SafeStopPolicy.evaluate(sneakyUid0).decision(),
                 "UID 0 blocked unconditionally");
 
         AppTaskSummary sysApp = new AppTaskSummary("com.android.vending", "com.android.vending", 10150,
                 "com.android.vending", 1, 0.5, 0.5, 150000, 2.5, 1, true, false,
-                ProcessKind.SYSTEM_APP, SafetyLevel.WARN_BEFORE_STOP, Set.of(), List.of(), List.of(), List.of());
+                ProcessKind.SYSTEM_APP, SafetyLevel.WARN_BEFORE_STOP, Set.of(),
+                new RiskAssessment(0, RiskSeverity.CLEAN, List.of()),
+                List.of(), List.of(), List.of(), List.of(), null);
         assertEquals(SafeStopPolicy.Decision.NEEDS_CONFIRMATION, SafeStopPolicy.evaluate(sysApp).decision(),
                 "system app requires confirmation");
 
         AppTaskSummary userApp = new AppTaskSummary("com.example.bg", "com.example.bg", 10350,
                 "com.android.vending", 8, 4, 4, 200000, 3.5, 1, false, false,
-                ProcessKind.USER_APP, SafetyLevel.STOPPABLE, Set.of(), List.of(), List.of(), List.of());
+                ProcessKind.USER_APP, SafetyLevel.STOPPABLE, Set.of(),
+                new RiskAssessment(0, RiskSeverity.CLEAN, List.of()),
+                List.of(), List.of(), List.of(), List.of(), null);
         assertEquals(SafeStopPolicy.Decision.ALLOWED, SafeStopPolicy.evaluate(userApp).decision(),
                 "background user app allowed");
     }
@@ -376,6 +389,147 @@ public final class CoreSelfTest {
         assertTrue(!TaskManagerCli.isValidPackageName("$(whoami)"), "command substitution rejected");
         assertTrue(!TaskManagerCli.isValidPackageName(""), "empty rejected");
         assertTrue(!TaskManagerCli.isValidPackageName("singleword"), "single segment rejected");
+    }
+
+    private static void testSecurityAuditParsers() {
+        Set<String> a11y = SecurityAuditParser.parseComponentPackages(
+                "com.evil.trojan/.StealService:com.helper.app/com.helper.MyA11y");
+        assertEquals(2, a11y.size(), "parsed two accessibility packages");
+        assertTrue(a11y.contains("com.evil.trojan"), "trojan package extracted");
+        assertEquals(0, SecurityAuditParser.parseComponentPackages("null").size(), "null returns empty set");
+
+        Set<String> admins = SecurityAuditParser.parseDeviceAdminPackages("""
+                  Active admin ComponentInfo{com.evil.locker/com.evil.locker.Admin}:
+                    AdminInfo{com.evil.locker/com.evil.locker.Admin}
+                """);
+        assertEquals(1, admins.size(), "device admin parsed");
+        assertTrue(admins.contains("com.evil.locker"), "device admin package extracted");
+
+        var power = SecurityAuditParser.parsePowerInfo("""
+                  mWakefulness=Dozing
+                  PARTIAL_WAKE_LOCK '*sync*/user@gmail.com' ACQ=-1m (uid=10444 pid=900 pkg=com.evil.miner)
+                """);
+        assertEquals("Dozing", power.wakefulness(), "wakefulness parsed");
+        assertEquals(1, power.wakeLocks().size(), "wakelock parsed");
+        assertTrue(!power.wakeLocks().get(0).tag().contains("@gmail.com"), "wakelock email redacted");
+        assertEquals("com.evil.miner", power.wakeLocks().get(0).ownerPackage(), "wakelock package parsed");
+
+        assertEquals(10160, SecurityAuditParser.parseAndroidUid("u0a160"), "u0a160 converted");
+        assertEquals(1010160, SecurityAuditParser.parseAndroidUid("u10a160"), "u10a160 converted");
+        assertEquals(1000, SecurityAuditParser.parseAndroidUid("1000"), "system uid parsed");
+
+        var alarms = SecurityAuditParser.parseAlarmInfo("""
+                  Pending alarms per uid: [1000:4, u0a444:15]
+                  Top Alarms:
+                    +2m running, 250 wakeups, 300 alarms: u0a444:com.evil.miner
+                      *walarm*:com.evil.miner.PING
+                """);
+        assertEquals(15, alarms.pendingAlarmsByUid().get(10444), "pending alarms parsed");
+        assertEquals(250, alarms.alarmStatsByPackage().get("com.evil.miner").wakeupCount(), "wakeups parsed");
+        assertEquals(15, alarms.alarmStatsByPackage().get("com.evil.miner").pendingAlarms(), "pending merged");
+    }
+
+    private static void testRiskScorerCompoundThreatsAndSystemWeighting() {
+        RiskAssessment trojan = RiskScorer.score(ProcessKind.USER_APP, false, Set.of(
+                RiskFlag.UNKNOWN_INSTALLER,
+                RiskFlag.ACCESSIBILITY_SERVICE_ACTIVE,
+                RiskFlag.OVERLAY_ALLOWED));
+        assertEquals(RiskSeverity.CRITICAL, trojan.severity(), "sideloaded+a11y+overlay must be CRITICAL");
+        assertTrue(trojan.score() >= 70, "trojan score >= 70");
+        assertTrue(trojan.reasons().stream().anyMatch(r -> r.contains("COMBO")), "compound reason included");
+
+        RiskAssessment sysNotif = RiskScorer.score(ProcessKind.SYSTEM_APP, true, Set.of(
+                RiskFlag.NOTIFICATION_LISTENER_ACTIVE));
+        assertEquals(RiskSeverity.LOW, sysNotif.severity(), "system notification listener stays LOW");
+
+        RiskAssessment core = RiskScorer.score(ProcessKind.CORE_SYSTEM, true, Set.of(
+                RiskFlag.HIGH_CPU_BACKGROUND, RiskFlag.HIGH_RAM));
+        assertEquals(0, core.score(), "core system always scores 0");
+    }
+
+    private static void testAggregatorScoreSortAndSecurityAttribution() {
+        String cpu = """
+                Load: 1.0 / 1.0 / 1.0
+                CPU usage from 5000ms to 0ms ago:
+                  12.0% 900/com.evil.stalker: 8.0% user + 4.0% kernel
+                  0.1% 901/com.clean.app: 0.1% user + 0% kernel
+                """;
+        String mem = """
+                Total RSS by process:
+                    120,000K: com.evil.stalker (pid 900)
+                    150,000K: com.clean.app (pid 901)
+                """;
+        Map<String, PackageMetadata> pkgs = Map.of(
+                "com.evil.stalker", new PackageMetadata("com.evil.stalker", 10444, null, false),
+                "com.clean.app", new PackageMetadata("com.clean.app", 10445, "com.android.vending", false)
+        );
+        var power = SecurityAuditParser.parsePowerInfo(
+                "  mWakefulness=Dozing\n  PARTIAL_WAKE_LOCK 'hide' ACQ=-10s (uid=10444 pid=900 pkg=com.evil.stalker)\n");
+        var posture = new DeviceSecurityPosture(
+                power.wakefulness(),
+                Set.of("com.evil.stalker"),
+                Set.of("com.evil.stalker"),
+                Set.of(),
+                Set.of("com.evil.stalker"),
+                Set.of("com.evil.stalker"),
+                Set.of(),
+                Set.of(),
+                power.wakeLocks(),
+                Map.of(),
+                Map.of());
+
+        TaskSnapshot snap = TaskAggregator.aggregate("w", "l",
+                new MemorySummary(1000000, 500000, 500000, 100000, 200000, 200000, 0, 0, 0, "normal"),
+                TelemetryParser.parseCpuInfo(cpu).samples(),
+                TelemetryParser.parseMemInfo(mem),
+                List.of(), List.of(), posture, pkgs, false, SortMode.SCORE);
+
+        AppTaskSummary top = snap.apps().get(0);
+        assertEquals("com.evil.stalker", top.id(), "highest threat ranked first under SortMode.SCORE");
+        assertEquals(RiskSeverity.CRITICAL, top.riskAssessment().severity(), "stalker scored CRITICAL");
+        assertTrue(top.riskFlags().contains(RiskFlag.HOLDING_WAKELOCK), "wakelock flagged");
+        assertTrue(top.riskFlags().contains(RiskFlag.SENSITIVE_APPOPS_GRANTED), "sensitive appops flagged");
+        assertEquals(0, snap.apps().get(1).riskAssessment().score(), "clean play store app scored 0");
+    }
+
+    private static void testJsonFormatterEscaping() {
+        assertEquals("a\\\"b\\\\c\\n", JsonFormatter.escape("a\"b\\c\n"), "JSON control chars escaped");
+        TaskSnapshot empty = new TaskSnapshot("w", "1.0",
+                new MemorySummary(100, 50, 50, 10, 40, 0, 0, 0, 0, "normal"),
+                DeviceSecurityPosture.empty(), List.of());
+        String json = JsonFormatter.toJson(empty, 5);
+        assertTrue(json.startsWith("{"), "JSON starts with brace");
+        assertTrue(json.contains("\"securityPosture\""), "JSON includes securityPosture");
+        // Regression test from real device: native .so binaries & system process aliases.
+        assertEquals(ProcessKind.NATIVE_DAEMON,
+                SafetyClassifier.classifyKind("libqemu.so", "libqemu.so", -1, false),
+                "native .so binary must be NATIVE_DAEMON");
+        assertEquals(ProcessKind.NATIVE_DAEMON,
+                SafetyClassifier.classifyKind("media.extractor", "media.extractor", -1, false),
+                "media.extractor must be NATIVE_DAEMON");
+        assertEquals(ProcessKind.NATIVE_DAEMON,
+                SafetyClassifier.classifyKind("mtd@1.3", "mtd@1.3", -1, false),
+                "HIDL daemon with @ must be NATIVE_DAEMON");
+        assertTrue(!SafetyClassifier.evaluateRiskFlags(
+                        ProcessKind.USER_APP, -1, false, false, null, 0, 0, 0, 0)
+                        .contains(RiskFlag.UNKNOWN_INSTALLER),
+                "unmatched process (uid=-1) must NOT raise UNKNOWN_INSTALLER");
+        assertEquals(ProcessKind.CORE_SYSTEM,
+                SafetyClassifier.classifyKind("android.process.acore", "android.process.acore", -1, false),
+                "android.process.acore must be CORE_SYSTEM");
+        assertEquals(ProcessKind.CORE_SYSTEM,
+                SafetyClassifier.classifyKind("com.google.process.gservices", "com.google.process.gservices", -1, false),
+                "com.google.process.gservices must be CORE_SYSTEM");
+
+        // Regression test: colon-less subprocess names resolve to longest installed package prefix.
+        Map<String, PackageMetadata> prefixPkgs = Map.of(
+                "com.google.android.gms", new PackageMetadata("com.google.android.gms", 10160, "com.android.vending", true)
+        );
+        assertEquals("com.google.android.gms",
+                TaskAggregator.resolveOwnerPackage("com.google.android.gms.unstable", prefixPkgs),
+                "gms.unstable resolves to parent package com.google.android.gms");
+
+        assertTrue(json.contains("\"apps\": ["), "JSON includes apps array");
     }
 
     private static AppTaskSummary findById(TaskSnapshot snap, String id) {

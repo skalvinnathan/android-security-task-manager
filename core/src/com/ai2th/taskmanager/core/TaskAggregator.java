@@ -1,18 +1,22 @@
 package com.ai2th.taskmanager.core;
 
 import com.ai2th.taskmanager.core.TaskModels.ActiveServiceInfo;
+import com.ai2th.taskmanager.core.TaskModels.AlarmStats;
 import com.ai2th.taskmanager.core.TaskModels.AppTaskSummary;
+import com.ai2th.taskmanager.core.TaskModels.DeviceSecurityPosture;
 import com.ai2th.taskmanager.core.TaskModels.MemorySummary;
 import com.ai2th.taskmanager.core.TaskModels.PackageMetadata;
 import com.ai2th.taskmanager.core.TaskModels.ProcessEntry;
 import com.ai2th.taskmanager.core.TaskModels.ProcessKind;
 import com.ai2th.taskmanager.core.TaskModels.RawCpuSample;
 import com.ai2th.taskmanager.core.TaskModels.RawMemSample;
+import com.ai2th.taskmanager.core.TaskModels.RiskAssessment;
 import com.ai2th.taskmanager.core.TaskModels.RiskFlag;
 import com.ai2th.taskmanager.core.TaskModels.SafetyLevel;
 import com.ai2th.taskmanager.core.TaskModels.ScheduledJobInfo;
 import com.ai2th.taskmanager.core.TaskModels.SortMode;
 import com.ai2th.taskmanager.core.TaskModels.TaskSnapshot;
+import com.ai2th.taskmanager.core.TaskModels.WakeLockInfo;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -24,12 +28,14 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Merges CPU, memory, active services, and scheduled jobs into a Windows/Mac-style
- * Task Manager view. Traces subprocesses and sandboxed helpers (e.g., WebView)
- * back to the owning application package.
+ * Merges CPU, memory, active services, scheduled jobs, wake locks, alarms,
+ * and Android security capabilities into a unified Security Task Manager snapshot.
+ * Traces subprocesses and sandboxed helpers (e.g., WebView) back to the owning app.
  */
 public final class TaskAggregator {
     private static final int MANY_JOBS_THRESHOLD = 5;
+    private static final int EXCESSIVE_WAKEUPS_THRESHOLD = 100;
+    private static final int EXCESSIVE_PENDING_ALARMS_THRESHOLD = 10;
 
     private TaskAggregator() {}
 
@@ -43,7 +49,8 @@ public final class TaskAggregator {
     ) {
         return aggregate(windowDescription, loadAverage,
                 new MemorySummary(0, 0, 0, 0, 0, 0, 0, 0, 0, "unknown"),
-                cpuSamples, memSamples, List.of(), List.of(), packages,
+                cpuSamples, memSamples, List.of(), List.of(),
+                DeviceSecurityPosture.empty(), packages,
                 includeSystemInternals, SortMode.CPU);
     }
 
@@ -59,6 +66,27 @@ public final class TaskAggregator {
             boolean includeSystemInternals,
             SortMode sortMode
     ) {
+        return aggregate(windowDescription, loadAverage, memorySummary,
+                cpuSamples, memSamples, activeServices, scheduledJobs,
+                DeviceSecurityPosture.empty(), packages,
+                includeSystemInternals, sortMode);
+    }
+
+    public static TaskSnapshot aggregate(
+            String windowDescription,
+            String loadAverage,
+            MemorySummary memorySummary,
+            List<RawCpuSample> cpuSamples,
+            List<RawMemSample> memSamples,
+            List<ActiveServiceInfo> activeServices,
+            List<ScheduledJobInfo> scheduledJobs,
+            DeviceSecurityPosture posture,
+            Map<String, PackageMetadata> packages,
+            boolean includeSystemInternals,
+            SortMode sortMode
+    ) {
+        DeviceSecurityPosture safePosture = posture != null ? posture : DeviceSecurityPosture.empty();
+
         Map<Integer, RawMemSample> memByPid = new HashMap<>();
         for (RawMemSample s : memSamples) {
             memByPid.put(s.pid(), s);
@@ -79,6 +107,16 @@ public final class TaskAggregator {
         Map<String, List<ScheduledJobInfo>> jobsByOwner = new HashMap<>();
         for (ScheduledJobInfo job : scheduledJobs) {
             jobsByOwner.computeIfAbsent(job.sourcePackage(), ignored -> new ArrayList<>()).add(job);
+        }
+
+        Map<String, List<WakeLockInfo>> wakeLocksByPkg = new HashMap<>();
+        Map<Integer, List<WakeLockInfo>> wakeLocksByUid = new HashMap<>();
+        for (WakeLockInfo wl : safePosture.wakeLocks()) {
+            if (wl.ownerPackage() != null && !wl.ownerPackage().isBlank()) {
+                wakeLocksByPkg.computeIfAbsent(wl.ownerPackage(), ignored -> new ArrayList<>()).add(wl);
+            } else if (wl.uid() >= 0) {
+                wakeLocksByUid.computeIfAbsent(wl.uid(), ignored -> new ArrayList<>()).add(wl);
+            }
         }
 
         // Union of all PIDs observed in either CPU or memory output.
@@ -156,19 +194,61 @@ public final class TaskAggregator {
                 strictestSafety = SafetyClassifier.classifySafety(appKind, appId, ownerMeta.isSystemApp());
             }
 
-            // Compute risk flags once against the aggregated app state so a background
-            // subprocess of a foreground app does not trigger a false HIGH_CPU_BACKGROUND.
+            List<WakeLockInfo> appWakeLocks = new ArrayList<>();
+            appWakeLocks.addAll(wakeLocksByPkg.getOrDefault(appId, List.of()));
+            if (uid >= 0 && wakeLocksByUid.containsKey(uid)) {
+                appWakeLocks.addAll(wakeLocksByUid.get(uid));
+            }
+
+            AlarmStats alarmStats = safePosture.alarmStatsByPackage().get(appId);
+            int pendingAlarms = uid >= 0 ? safePosture.pendingAlarmsByUid().getOrDefault(uid, 0) : 0;
+            if (alarmStats == null && pendingAlarms > 0) {
+                alarmStats = new AlarmStats(appId, uid, 0, 0, pendingAlarms);
+            } else if (alarmStats != null && pendingAlarms > alarmStats.pendingAlarms()) {
+                alarmStats = new AlarmStats(appId, alarmStats.uid(), alarmStats.wakeupCount(),
+                        alarmStats.totalAlarms(), pendingAlarms);
+            }
+
             var evaluatedRisks = SafetyClassifier.evaluateRiskFlags(
-                    appKind, anySystem, anyForeground, installer,
+                    appKind, uid, anySystem, anyForeground, installer,
                     totalCpu, totalUser, totalKernel, totalRssKb);
             EnumSet<RiskFlag> appRisks = evaluatedRisks.isEmpty()
                     ? EnumSet.noneOf(RiskFlag.class)
                     : EnumSet.copyOf(evaluatedRisks);
-            if ((appKind == ProcessKind.USER_APP || appKind == ProcessKind.SYSTEM_APP)
-                    && appJobs.size() >= MANY_JOBS_THRESHOLD) {
-                appRisks.add(RiskFlag.MANY_BACKGROUND_JOBS);
+
+            boolean isApp = appKind == ProcessKind.USER_APP || appKind == ProcessKind.SYSTEM_APP;
+            if (isApp) {
+                if (appJobs.size() >= MANY_JOBS_THRESHOLD) {
+                    appRisks.add(RiskFlag.MANY_BACKGROUND_JOBS);
+                }
+                if (safePosture.accessibilityPackages().contains(appId)) {
+                    appRisks.add(RiskFlag.ACCESSIBILITY_SERVICE_ACTIVE);
+                }
+                if (safePosture.notificationListenerPackages().contains(appId)) {
+                    appRisks.add(RiskFlag.NOTIFICATION_LISTENER_ACTIVE);
+                }
+                if (safePosture.deviceAdminPackages().contains(appId)) {
+                    appRisks.add(RiskFlag.DEVICE_ADMIN_ACTIVE);
+                }
+                if (safePosture.overlayPackages().contains(appId)) {
+                    appRisks.add(RiskFlag.OVERLAY_ALLOWED);
+                }
+                if (!appWakeLocks.isEmpty()) {
+                    appRisks.add(RiskFlag.HOLDING_WAKELOCK);
+                }
+                if (alarmStats != null && (alarmStats.wakeupCount() >= EXCESSIVE_WAKEUPS_THRESHOLD
+                        || alarmStats.pendingAlarms() >= EXCESSIVE_PENDING_ALARMS_THRESHOLD)) {
+                    appRisks.add(RiskFlag.EXCESSIVE_WAKEUP_ALARMS);
+                }
+                if (appKind == ProcessKind.USER_APP && !anySystem
+                        && (safePosture.cameraAllowedPackages().contains(appId)
+                        || safePosture.micAllowedPackages().contains(appId)
+                        || safePosture.smsAllowedPackages().contains(appId))) {
+                    appRisks.add(RiskFlag.SENSITIVE_APPOPS_GRANTED);
+                }
             }
 
+            RiskAssessment assessment = RiskScorer.score(appKind, anySystem, appRisks);
             double ramPct = totalRamKb > 0 ? round1((totalRssKb * 100.0) / totalRamKb) : 0.0;
 
             apps.add(new AppTaskSummary(
@@ -187,14 +267,17 @@ public final class TaskAggregator {
                     appKind,
                     strictestSafety,
                     appRisks,
+                    assessment,
                     procs,
                     appServices,
-                    appJobs
+                    appJobs,
+                    appWakeLocks,
+                    alarmStats
             ));
         }
 
         apps.sort(comparatorFor(sortMode));
-        return new TaskSnapshot(windowDescription, loadAverage, memorySummary, apps);
+        return new TaskSnapshot(windowDescription, loadAverage, memorySummary, safePosture, apps);
     }
 
     public static Optional<AppTaskSummary> findByPackage(TaskSnapshot snapshot, String packageName) {
@@ -214,6 +297,11 @@ public final class TaskAggregator {
                     .reversed()
                     .thenComparing(AppTaskSummary::displayName);
             case RISK -> Comparator.comparingInt((AppTaskSummary a) -> a.riskFlags().size())
+                    .thenComparingInt((AppTaskSummary a) -> a.riskAssessment().score())
+                    .thenComparingDouble(AppTaskSummary::totalCpuPercent)
+                    .reversed()
+                    .thenComparing(AppTaskSummary::displayName);
+            case SCORE -> Comparator.comparingInt((AppTaskSummary a) -> a.riskAssessment().score())
                     .thenComparingDouble(AppTaskSummary::totalCpuPercent)
                     .thenComparingLong(AppTaskSummary::totalRssKb)
                     .reversed()
@@ -235,7 +323,7 @@ public final class TaskAggregator {
         if ("system_server".equals(processName) || "system".equals(processName)) {
             processName = "system_server";
         }
-        String basePackage = SafetyClassifier.extractBasePackage(processName);
+        String basePackage = resolveOwnerPackage(SafetyClassifier.extractBasePackage(processName), packages);
         PackageMetadata meta = packages.get(basePackage);
 
         int uid = meta != null ? meta.uid() : ("system_server".equals(basePackage) ? 1000 : -1);
@@ -250,13 +338,35 @@ public final class TaskAggregator {
         ProcessKind kind = SafetyClassifier.classifyKind(processName, basePackage, uid, isSystemApp);
         SafetyLevel safety = SafetyClassifier.classifySafety(kind, basePackage, isSystemApp);
         var risks = SafetyClassifier.evaluateRiskFlags(
-                kind, isSystemApp, isForeground, installer, cpuTotal, cpuUser, cpuKernel, rssKb);
+                kind, uid, isSystemApp, isForeground, installer, cpuTotal, cpuUser, cpuKernel, rssKb);
 
         return new ProcessEntry(
                 pid, uid, processName, basePackage, installer,
                 cpuTotal, cpuUser, cpuKernel, rssKb,
                 isSystemApp, isForeground, kind, safety, risks
         );
+    }
+
+    /**
+     * Resolves colon-less custom process names (e.g., `com.google.android.gms.unstable`,
+     * `com.miui.securitycenter.remote`) to the longest matching installed package prefix.
+     * In AOSP itself, TaskManagerService uses RunningAppProcessInfo.pkgList directly.
+     */
+    static String resolveOwnerPackage(String basePackage, Map<String, PackageMetadata> packages) {
+        if (basePackage == null || basePackage.isEmpty() || packages.containsKey(basePackage)) {
+            return basePackage;
+        }
+        String candidate = basePackage;
+        while (true) {
+            int dot = candidate.lastIndexOf('.');
+            if (dot <= 0) {
+                return basePackage;
+            }
+            candidate = candidate.substring(0, dot);
+            if (packages.containsKey(candidate)) {
+                return candidate;
+            }
+        }
     }
 
     private static String normalizeGroupKey(ProcessEntry entry) {

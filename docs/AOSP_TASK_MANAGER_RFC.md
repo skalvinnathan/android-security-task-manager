@@ -98,10 +98,20 @@ Captured read-only from connected test device (`2201117PI`):
 - Multiple processes can share the `system` process name (e.g., `system_server` PID 1757 and a secondary `system` PID 27157); both must be protected.
 - `pm list packages -i -U` returns `installer=null` for system overlays/providers as well as unknown installs — requires system-package differentiation.
 
-## 8. Future Features (Post-Core Roadmap)
+## 8. Companion Documents & Reference Implementation
 
-- Historical CPU/RAM sparklines (last 60s while open)
-- Network activity per UID (`NetworkStatsManager`)
-- Wakelock / background alarm correlation (`BatteryStats`)
-- One-tap "Inspect permissions" and "Open App Info" / "Uninstall" shortcuts
-- Optional anomaly alerts when a background non-system app sustains high CPU with screen off
+- Formal threat model & privacy guarantees: `docs/SECURITY_MODEL.md`
+- Uncompiled AOSP reference files (ready for Linux AOSP build + `atest`):
+  - `aosp-patches/task_manager.aconfig`
+  - `aosp-patches/Android.bp`
+  - `aosp-patches/AndroidManifest-snippet.xml`
+  - `aosp-patches/TaskProcessInfo.aidl`
+  - `aosp-patches/ITaskManagerService.aidl`
+  - `aosp-patches/TaskManagerService.java`
+
+## 9. Future Features (Post-v1.0 Roadmap)
+
+- Per-UID background network Rx/Tx bytes (`NetworkStatsManager`)
+- Historical CPU/RAM sparklines (last 60s while UI is open)
+- One-tap shortcuts to revoke Accessibility / Notification Listener / Overlay / Device Admin access in Settings
+- Optional opt-in alert when a non-system app sustains high CPU with screen off

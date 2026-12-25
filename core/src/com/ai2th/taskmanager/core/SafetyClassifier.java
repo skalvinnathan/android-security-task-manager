@@ -109,7 +109,9 @@ public final class SafetyClassifier {
         }
         if (CORE_PROTECTED_PACKAGES.contains(basePackage)
                 || basePackage.startsWith("com.android.networkstack.")
-                || basePackage.startsWith("com.google.android.networkstack.")) {
+                || basePackage.startsWith("com.google.android.networkstack.")
+                || basePackage.startsWith("android.process.")
+                || basePackage.startsWith("com.google.process.")) {
             return ProcessKind.CORE_SYSTEM;
         }
         if (isKernelThread(processName)) {
@@ -133,7 +135,9 @@ public final class SafetyClassifier {
                 || kind == ProcessKind.CORE_SYSTEM
                 || CORE_PROTECTED_PACKAGES.contains(basePackage)
                 || basePackage.startsWith("com.android.networkstack.")
-                || basePackage.startsWith("com.google.android.networkstack.")) {
+                || basePackage.startsWith("com.google.android.networkstack.")
+                || basePackage.startsWith("android.process.")
+                || basePackage.startsWith("com.google.process.")) {
             return SafetyLevel.PROTECTED;
         }
         if (kind == ProcessKind.SYSTEM_APP || isSystemApp) {
@@ -144,6 +148,7 @@ public final class SafetyClassifier {
 
     public static Set<RiskFlag> evaluateRiskFlags(
             ProcessKind kind,
+            int uid,
             boolean isSystemApp,
             boolean isForeground,
             String installerPackage,
@@ -161,7 +166,7 @@ public final class SafetyClassifier {
         if (isApp && rssKb >= HIGH_RAM_KB_THRESHOLD) {
             flags.add(RiskFlag.HIGH_RAM);
         }
-        if (kind == ProcessKind.USER_APP && !isSystemApp) {
+        if (kind == ProcessKind.USER_APP && !isSystemApp && uid >= 10000) {
             if (installerPackage == null || installerPackage.isBlank()
                     || "null".equalsIgnoreCase(installerPackage)
                     || !KNOWN_TRUSTED_INSTALLERS.contains(installerPackage)) {
@@ -193,7 +198,10 @@ public final class SafetyClassifier {
         if (NATIVE_DAEMON_NAMES.contains(processName) || NATIVE_DAEMON_NAMES.contains(basePackage)) {
             return true;
         }
-        if (basePackage.startsWith("android.hardware.") || basePackage.startsWith("vendor.")) {
+        if (basePackage.startsWith("android.hardware.") || basePackage.startsWith("vendor.")
+                || basePackage.startsWith("media.")
+                || processName.contains("@") || basePackage.contains("@")
+                || processName.endsWith(".so") || basePackage.endsWith(".so")) {
             return true;
         }
         return uid == 0 || (!basePackage.contains(".") && !basePackage.equals("system"));
