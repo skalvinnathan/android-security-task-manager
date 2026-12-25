@@ -28,6 +28,23 @@ Third-party Play Store apps cannot deliver this because Android restricts `/proc
 7. **Authoritative Safe Stop (`--stop=<pkg>`)** — Dry-run by default; requires `--confirm` to execute; enforces UID `0` / UID `1000` and core OS/Mainline deny-list plus package-name injection validation.
 8. **Live Monitor (`--watch[=N]`) & JSON Export (`--json`)** — Continuous monitoring and RFC 8259 structured output for dashboards/CI/ROM integration.
 
+## Windows-11-Style Live Web UI (`--serve`)
+
+```powershell
+# Launch interactive dark-mode Task Manager dashboard bound strictly to 127.0.0.1:8765
+java -cp out com.ai2th.taskmanager.core.TaskManagerCli --serve
+```
+
+Tabs mapped 1:1 from desktop Task Manager to Android:
+- **Processes** — grouped apps, CPU%, RAM%, MB, Svc/Job, Risk Score badge, `End task`
+- **Performance** — live CPU snapshot graph, Used / True Free / Cached RAM, ZRAM/Swap, ABI
+- **Security Audit** — Accessibility, Notification Listeners, Device Admins, `REQUEST_INSTALL_PACKAGES`, threat score reasons
+- **Startup apps** — `BOOT_COMPLETED` auto-start receivers with priority & origin
+- **Lineage & Dropper** — parent → child install chains & orphaned leftover payloads
+- **Users** — Android user & work profiles (`pm list users`)
+- **Details** — flat table (`Name`, `PID`, `Status`, `UID`, `CPU`, `Memory`, `Architecture`, `Description/Owner`)
+- **Services** — active foreground & background services traced to owning packages
+
 ## Build, Test & Run Locally (JDK 17, Zero Dependencies)
 
 ```powershell

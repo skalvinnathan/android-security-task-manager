@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Android Security Task Manager</title>
+<style>
+  :root {
+    --bg-window: #1c1c1c;
+    --bg-sidebar: #1a1a1a;
+    --bg-surface: #232323;
+    --bg-row-hover: #2d2d2d;
+    --bg-row-sel: #2c3e50;
+    --border: #323232;
+    --text: #f3f3f3;
+    --muted: #a6a6a6;
+    --accent: #60cdff;
+    --ok: #6ccb5f;
+    --warn: #fce100;
+    --high: #ff9933;
+    --crit: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: var(--bg-window); color: var(--text);
+    font-size: 13px; overflow: hidden;
+  }
+  .shell { display: grid; grid-template-rows: 48px 1fr; grid-template-columns: 220px 1fr; height: 100vh; }
+  .topbar {
+    grid-column: 1 / 3; display: flex; align-items: center; gap: 16px;
+    padding: 0 16px; background: #202020; border-bottom: 1px solid var(--border);
+  }
+  .brand { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; min-width: 196px; }
+  .brand .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); display: inline-block; }
+  .search {
+    flex: 1; max-width: 520px; margin: 0 auto;
+    background: #2b2b2b; border: 1px solid #3f3f3f; border-radius: 6px;
+    color: var(--text); padding: 6px 12px; font-size: 13px; outline: none;
+  }
+  .search:focus { border-color: var(--accent); }
+  .top-actions { display: flex; align-items: center; gap: 8px; }
+  button.btn {
+    background: #2c2c2c; border: 1px solid #3e3e3e; color: var(--text);
+    padding: 6px 12px; border-radius: 5px; cursor: pointer; font-size: 12px;
+  }
+  button.btn:hover:not(:disabled) { background: #383838; }
+  button.btn.primary { background: #0f6cbd; border-color: #1c7ed6; }
+  button.btn.danger { background: #5a2222; border-color: #8a3434; }
+  button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .sidebar {
+    background: var(--bg-sidebar); border-right: 1px solid var(--border);
+    padding: 10px 6px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto;
+  }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+    border-radius: 5px; cursor: pointer; color: #ddd; user-select: none;
+  }
+  .nav-item:hover { background: var(--bg-row-hover); }
+  .nav-item.active { background: #2d2d2d; color: #fff; font-weight: 600; position: relative; }
+  .nav-item.active::before {
+    content: ""; position: absolute; left: 0; top: 8px; bottom: 8px;
+    width: 3px; border-radius: 2px; background: var(--accent);
+  }
+  .nav-badge {
+    margin-left: auto; font-size: 11px; padding: 1px 6px; border-radius: 10px;
+    background: #333; color: var(--muted);
+  }
+  .nav-badge.alert { background: #5e2424; color: #ff9c9c; }
+  .nav-footer { margin-top: auto; padding: 10px 12px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--border); }
+  .main { display: grid; grid-template-columns: 1fr 0px; overflow: hidden; transition: grid-template-columns .15s ease; }
+  .main.drawer-open { grid-template-columns: 1fr 370px; }
+  .content { display: flex; flex-direction: column; overflow: hidden; padding: 14px 18px 0 18px; }
+  .view-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .view-title { font-size: 20px; font-weight: 600; }
+  .view-sub { color: var(--muted); font-size: 12px; }
+  .table-wrap { flex: 1; overflow: auto; border: 1px solid var(--border); border-radius: 6px 6px 0 0; background: var(--bg-surface); }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  thead th {
+    position: sticky; top: 0; z-index: 2; background: #252525;
+    border-bottom: 1px solid var(--border); text-align: left;
+    padding: 8px 10px; font-weight: 600; color: #d5d5d5; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  thead th:hover { background: #303030; }
+  tbody tr { border-bottom: 1px solid #2b2b2b; cursor: pointer; }
+  tbody tr:hover { background: var(--bg-row-hover); }
+  tbody tr.selected { background: var(--bg-row-sel); }
+  tbody td {
+    padding: 6px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
+  .num { text-align: right; }
+  .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+  .pill {
+    display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 600;
+  }
+  .sev-CLEAN { background: #253325; color: var(--ok); }
+  .sev-LOW { background: #2b3440; color: #9ecbff; }
+  .sev-MEDIUM { background: #3d3519; color: var(--warn); }
+  .sev-HIGH { background: #462d18; color: var(--high); }
+  .sev-CRITICAL { background: #4f1e1e; color: var(--crit); }
+  .safety-PROTECTED { color: #8ab4f8; }
+  .safety-WARN_BEFORE_STOP { color: #fdd663; }
+  .safety-STOPPABLE { color: var(--ok); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .card {
+    background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px;
+  }
+  .card-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .card-value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .card-note { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .bar { height: 8px; border-radius: 4px; background: #333; overflow: hidden; margin-top: 10px; }
+  .bar > span { display: block; height: 100%; background: var(--accent); }
+  .scroll-pane { flex: 1; overflow-y: auto; padding-bottom: 20px; }
+  .drawer {
+    background: #1e1e1e; border-left: 1px solid var(--border); overflow-y: auto; padding: 14px;
+  }
+  .drawer h3 { margin: 0 0 4px 0; font-size: 15px; word-break: break-all; }
+  .drawer .sec { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .drawer .sec-title { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin-bottom: 6px; }
+  .list-item { font-size: 12px; padding: 4px 0; border-bottom: 1px solid #262626; word-break: break-word; }
+  .status-banner {
+    padding: 8px 12px; border-radius: 6px; background: #263238; border: 1px solid #37474f;
+    font-size: 12px; margin-bottom: 10px; display: none;
+  }
+  .status-banner.show { display: block; }
+  .status-banner.err { background: #3b1e1e; border-color: #703030; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand"><span class="dot" id="liveDot"></span><span>Task Manager</span></div>
+    <input id="searchBox" class="search" type="search" placeholder="Type a name, package, publisher, or PID to search">
+    <div class="top-actions">
+      <button class="btn" id="btnRefresh">Refresh</button>
+      <button class="btn danger" id="btnEndTask" disabled>End task</button>
+      <button class="btn primary" id="btnUninstall" disabled>Uninstall plan</button>
+    </div>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-item active" data-tab="processes">Processes <span class="nav-badge" id="badgeApps">0</span></div>
+    <div class="nav-item" data-tab="performance">Performance</div>
+    <div class="nav-item" data-tab="audit">Security Audit <span class="nav-badge alert" id="badgeRisk">0</span></div>
+    <div class="nav-item" data-tab="startup">Startup apps <span class="nav-badge" id="badgeStartup">0</span></div>
+    <div class="nav-item" data-tab="lineage">Lineage &amp; Dropper <span class="nav-badge" id="badgeLineage">0</span></div>
+    <div class="nav-item" data-tab="users">Users <span class="nav-badge" id="badgeUsers">0</span></div>
+    <div class="nav-item" data-tab="details">Details <span class="nav-badge" id="badgePids">0</span></div>
+    <div class="nav-item" data-tab="services">Services <span class="nav-badge" id="badgeServices">0</span></div>
+    <div class="nav-footer" id="deviceFooter">Connecting to 127.0.0.1...</div>
+  </nav>
+
+  <div class="main" id="mainGrid">
+    <section class="content">
+      <div class="view-header">
+        <div>
+          <div class="view-title" id="viewTitle">Processes</div>
+          <div class="view-sub" id="viewSub">Loading live Android telemetry...</div>
+        </div>
+        <div class="view-sub" id="lastUpdated"></div>
+      </div>
+      <div class="status-banner" id="banner"></div>
+      <div id="viewBody" class="table-wrap"></div>
+    </section>
+    <aside class="drawer" id="drawer"></aside>
+  </div>
+</div>
+
+<script>
+let STATE = null;
+let ACTIVE_TAB = "processes";
+let SELECTED_PKG = null;
+let SORT_KEY = "ramKb";
+let SORT_DIR = -1;
+const CPU_HISTORY = [];
+
+const fmtMb = kb => (kb / 1024).toFixed(1) + " MB";
+const fmtGb = kb => (kb / (1024 * 1024)).toFixed(2) + " GB";
+const fmtK = kb => kb.toLocaleString() + " K";
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]));
+
+function showBanner(msg, isErr = false) {
+  const b = document.getElementById("banner");
+  b.textContent = msg;
+  b.className = "status-banner show" + (isErr ? " err" : "");
+}
+function hideBanner() { document.getElementById("banner").className = "status-banner"; }
+
+async function loadSnapshot() {
+  try {
+    document.getElementById("btnRefresh").textContent = "Loading...";
+    const res = await fetch("/api/snapshot", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    STATE = await res.json();
+    const totalCpu = Math.min(100, STATE.apps.reduce((s, a) => s + (a.cpu || 0), 0));
+    CPU_HISTORY.push(totalCpu);
+    if (CPU_HISTORY.length > 30) CPU_HISTORY.shift();
+    updateBadges();
+    render();
+    document.getElementById("lastUpdated").textContent = "Updated " + new Date().toLocaleTimeString();
+    document.getElementById("liveDot").style.background = "var(--ok)";
+    hideBanner();
+  } catch (e) {
+    document.getElementById("liveDot").style.background = "var(--crit)";
+    showBanner("Failed to fetch live telemetry: " + e.message, true);
+  } finally {
+    document.getElementById("btnRefresh").textContent = "Refresh";
+  }
+}
+
+function updateBadges() {
+  if (!STATE) return;
+  document.getElementById("badgeApps").textContent = STATE.apps.length;
+  document.getElementById("badgeRisk").textContent = STATE.apps.filter(a => a.riskScore >= 20).length;
+  document.getElementById("badgeStartup").textContent = STATE.startup.length;
+  document.getElementById("badgeLineage").textContent = STATE.security.installUnknown.length;
+  document.getElementById("badgeUsers").textContent = STATE.users.length;
+  document.getElementById("badgePids").textContent = STATE.apps.reduce((s, a) => s + a.pids.length, 0);
+  document.getElementById("badgeServices").textContent = STATE.services.length;
+  document.getElementById("deviceFooter").innerHTML =
+    `<strong>${esc(STATE.device.model)}</strong><br>Android ${esc(STATE.device.androidVersion)} · ${esc(STATE.device.abi)}<br>Wake: ${esc(STATE.device.wakefulness)}`;
+}
+
+function q() { return document.getElementById("searchBox").value.trim().toLowerCase(); }
+
+function selectPkg(pkg) {
+  SELECTED_PKG = pkg;
+  const app = STATE?.apps.find(a => a.package === pkg);
+  document.getElementById("btnEndTask").disabled = !pkg || (app && app.safety === "PROTECTED");
+  document.getElementById("btnUninstall").disabled = !pkg;
+  document.getElementById("mainGrid").classList.toggle("drawer-open", !!pkg);
+  renderDrawer();
+  renderActiveHighlight();
+}
+
+function renderActiveHighlight() {
+  document.querySelectorAll("tbody tr[data-pkg]").forEach(tr => {
+    tr.classList.toggle("selected", tr.dataset.pkg === SELECTED_PKG);
+  });
+}
+
+function setSort(key) {
+  if (SORT_KEY === key) SORT_DIR *= -1;
+  else { SORT_KEY = key; SORT_DIR = key === "package" || key === "name" ? 1 : -1; }
+  render();
+}
+
+function render() {
+  if (!STATE) return;
+  const titleEl = document.getElementById("viewTitle");
+  const subEl = document.getElementById("viewSub");
+  const body = document.getElementById("viewBody");
+  const query = q();
+
+  document.querySelectorAll(".nav-item").forEach(el => el.classList.toggle("active", el.dataset.tab === ACTIVE_TAB));
+
+  if (ACTIVE_TAB === "processes") {
+    titleEl.textContent = "Processes";
+    subEl.textContent = `RAM ${fmtGb(STATE.memory.usedRamKb)} / ${fmtGb(STATE.memory.totalRamKb)} (${STATE.memory.usedPercent}%) · ${fmtGb(STATE.memory.trueFreeRamKb)} free (+ ${fmtGb(STATE.memory.cachedTotalKb)} cached)`;
+    body.className = "table-wrap";
+    const rows = STATE.apps
+      .filter(a => !query || a.package.toLowerCase().includes(query) || (a.installer || "").toLowerCase().includes(query) || a.pids.some(p => String(p.pid).includes(query)))
+      .slice()
+      .sort((a, b) => (a[SORT_KEY] > b[SORT_KEY] ? 1 : a[SORT_KEY] < b[SORT_KEY] ? -1 : 0) * SORT_DIR);
+    body.innerHTML = `<table>
+      <thead><tr>
+        <th style="width:28%" onclick="setSort('package')">Name</th>
+        <th style="width:10%" class="num" onclick="setSort('riskScore')">Risk</th>
+        <th style="width:9%" class="num" onclick="setSort('cpu')">CPU</th>
+        <th style="width:11%" class="num" onclick="setSort('ramKb')">Memory</th>
+        <th style="width:8%" class="num" onclick="setSort('ramPercent')">RAM %</th>
+        <th style="width:8%" class="num">Svc/Job</th>
+        <th style="width:12%">Safety</th>
+        <th style="width:14%">Installer</th>
+      </tr></thead>
+      <tbody>${rows.map(a => `
+        <tr data-pkg="${esc(a.package)}" class="${a.package === SELECTED_PKG ? "selected" : ""}" onclick="selectPkg('${esc(a.package)}')">
+          <td title="${esc(a.package)}">${esc(a.package)}${a.processCount > 1 ? ` <span style="color:var(--muted)">(${a.processCount})</span>` : ""}</td>
+          <td class="num"><span class="pill sev-${a.riskSeverity}">${a.riskScore} ${a.riskSeverity}</span></td>
+          <td class="num">${a.cpu.toFixed(1)}%</td>
+          <td class="num">${fmtMb(a.ramKb)}</td>
+          <td class="num">${a.ramPercent.toFixed(1)}%</td>
+          <td class="num">${a.serviceCount}/${a.jobCount}</td>
+          <td class="safety-${a.safety}">${a.safety.replace(/_/g, " ")}</td>
+          <td style="color:var(--muted)">${esc(a.installer || (a.isSystem ? "preinstalled" : "unknown"))}</td>
+        </tr>`).join("")}
+      </tbody></table>`;
+  } else if (ACTIVE_TAB === "details") {
+    titleEl.textContent = "Details";
+    subEl.textContent = "Flat process table — Windows 11 Details view mapped to Android PIDs";
+    body.className = "table-wrap";
+    const flat = [];
+    for (const a of STATE.apps) {
+      for (const p of a.pids) {
+        flat.push({
+          name: p.name, pid: p.pid, pkg: a.package,
+          status: a.isForeground ? "Foreground" : "Running",
+          uid: a.uid >= 0 ? a.uid : "sys", cpu: p.cpu, ramKb: p.ramKb,
+          abi: STATE.device.abi,
+          desc: (p.traced ? "[traced -> " + a.package + "] " : "") + (a.installer || (a.isSystem ? "System" : a.kind))
+        });
+      }
+    }
+    const filtered = flat
+      .filter(r => !query || r.name.toLowerCase().includes(query) || r.pkg.toLowerCase().includes(query) || String(r.pid).includes(query))
+      .sort((a, b) => (a.ramKb > b.ramKb ? -1 : 1));
+    body.innerHTML = `<table>
+      <thead><tr>
+        <th style="width:28%">Name</th>
+        <th style="width:7%" class="num">PID</th>
+        <th style="width:10%">Status</th>
+        <th style="width:8%" class="num">UID</th>
+        <th style="width:7%" class="num">CPU</th>
+        <th style="width:11%" class="num">Memory (RSS)</th>
+        <th style="width:10%">Architecture</th>
+        <th style="width:19%">Description / Owner</th>
+      </tr></thead>
+      <tbody>${filtered.map(r => `
+        <tr data-pkg="${esc(r.pkg)}" class="${r.pkg === SELECTED_PKG ? "selected" : ""}" onclick="selectPkg('${esc(r.pkg)}')">
+          <td class="mono" title="${esc(r.name)}">${esc(r.name)}</td>
+          <td class="num mono">${r.pid}</td>
+          <td>${r.status}</td>
+          <td class="num mono">${r.uid}</td>
+          <td class="num mono">${r.cpu.toFixed(1)}%</td>
+          <td class="num mono">${fmtK(r.ramKb)}</td>
+          <td class="mono">${esc(r.abi)}</td>
+          <td style="color:var(--muted)" title="${esc(r.desc)}">${esc(r.desc)}</td>
+        </tr>`).join("")}
+      </tbody></table>`;
+  } else if (ACTIVE_TAB === "performance") {
+    titleEl.textContent = "Performance";
+    subEl.textContent = `Load Average: ${STATE.device.loadAverage} · CPU Window: ${STATE.device.cpuWindow}`;
+    body.className = "scroll-pane";
+    const m = STATE.memory;
+    const swapPct = m.swapTotalKb > 0 ? Math.round((m.swapUsedKb * 1000) / m.swapTotalKb) / 10 : 0;
+    const pts = CPU_HISTORY.map((v, i) => `${(i / Math.max(1, CPU_HISTORY.length - 1)) * 100},${100 - Math.min(100, v)}`).join(" ");
+    body.innerHTML = `<div class="cards">
+      <div class="card">
+        <div class="card-label">Memory (RAM)</div>
+        <div class="card-value">${fmtGb(m.usedRamKb)} / ${fmtGb(m.totalRamKb)}</div>
+        <div class="bar"><span style="width:${m.usedPercent}%"></span></div>
+        <div class="card-note">${m.usedPercent}% used · ${fmtGb(m.trueFreeRamKb)} truly free · ${fmtGb(m.cachedTotalKb)} cached</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Swap / ZRAM</div>
+        <div class="card-value">${fmtGb(m.swapUsedKb)} / ${fmtGb(m.swapTotalKb)}</div>
+        <div class="bar"><span style="width:${swapPct}%;background:#c586c0"></span></div>
+        <div class="card-note">${swapPct}% compressed swap · Memory status: ${esc(m.status)}</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Device &amp; Architecture</div>
+        <div class="card-value">${esc(STATE.device.abi)}</div>
+        <div class="card-note">${esc(STATE.device.model)} · Android ${esc(STATE.device.androidVersion)} · Wakefulness: ${esc(STATE.device.wakefulness)}</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-label">Active App CPU Snapshot (click Refresh to append samples)</div>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" style="width:100%;height:150px;background:#161616;border:1px solid var(--border);border-radius:4px">
+        <polyline fill="none" stroke="#60cdff" stroke-width="1.5" points="${CPU_HISTORY.length > 1 ? pts : "0,80 100,80"}"></polyline>
+      </svg>
+    </div>`;
+  } else if (ACTIVE_TAB === "audit") {
+    titleEl.textContent = "Security Audit";
+    subEl.textContent = "High-abuse Android hooks, unexplained installers, and weighted threat scores (0–100)";
+    body.className = "scroll-pane";
+    const s = STATE.security;
+    const flagged = STATE.apps.filter(a => a.riskScore > 0 && (!query || a.package.toLowerCase().includes(query)))
+      .sort((a, b) => b.riskScore - a.riskScore);
+    body.innerHTML = `<div class="cards">
+      <div class="card"><div class="card-label">Accessibility Services</div><div class="card-value">${s.accessibility.length}</div><div class="card-note">${esc(s.accessibility.join(", ") || "None enabled")}</div></div>
+      <div class="card"><div class="card-label">Notification Listeners</div><div class="card-value">${s.notificationListeners.length}</div><div class="card-note">${esc(s.notificationListeners.join(", ") || "None enabled")}</div></div>
+      <div class="card"><div class="card-label">Device Admins</div><div class="card-value">${s.deviceAdmins.length}</div><div class="card-note">${esc(s.deviceAdmins.join(", ") || "None active")}</div></div>
+      <div class="card"><div class="card-label">Can Install APKs</div><div class="card-value">${s.installUnknown.length}</div><div class="card-note">REQUEST_INSTALL_PACKAGES allowed</div></div>
+    </div>
+    <div class="table-wrap" style="border-radius:6px">
+      <table><thead><tr>
+        <th style="width:12%">Score</th><th style="width:26%">Package</th><th style="width:14%">Installer</th><th style="width:48%">Reasons</th>
+      </tr></thead><tbody>${flagged.map(a => `
+        <tr data-pkg="${esc(a.package)}" onclick="selectPkg('${esc(a.package)}')">
+          <td><span class="pill sev-${a.riskSeverity}">${a.riskScore} ${a.riskSeverity}</span></td>
+          <td>${esc(a.package)}</td>
+          <td style="color:var(--muted)">${esc(a.installer || "none/unknown")}</td>
+          <td style="white-space:normal;color:#d6d6d6">${esc(a.riskReasons.join(" · "))}</td>
+        </tr>`).join("")}
+      </tbody></table>
+    </div>`;
+  } else if (ACTIVE_TAB === "startup") {
+    titleEl.textContent = "Startup apps";
+    subEl.textContent = "Android BOOT_COMPLETED receivers (auto-start on reboot)";
+    body.className = "table-wrap";
+    const rows = STATE.startup.filter(r => !query || r.package.toLowerCase().includes(query) || r.component.toLowerCase().includes(query));
+    body.innerHTML = `<table>
+      <thead><tr>
+        <th style="width:28%">Package</th><th style="width:12%">Origin</th><th style="width:12%" class="num">Priority</th><th style="width:48%">Receiver Component</th>
+      </tr></thead><tbody>${rows.map(r => `
+        <tr data-pkg="${esc(r.package)}" onclick="selectPkg('${esc(r.package)}')">
+          <td>${esc(r.package)}</td>
+          <td class="${r.isSystem ? "safety-WARN_BEFORE_STOP" : "safety-STOPPABLE"}">${r.isSystem ? "System" : "User app"}</td>
+          <td class="num mono">${r.priority}</td>
+          <td class="mono" style="color:var(--muted)">${esc(r.component)}</td>
+        </tr>`).join("")}
+      </tbody></table>`;
+  } else if (ACTIVE_TAB === "lineage") {
+    titleEl.textContent = "Lineage & Dropper Detection";
+    subEl.textContent = "Apps allowed to install APKs, non-store install chains, and orphaned leftover payloads";
+    body.className = "scroll-pane";
+    body.innerHTML = `<div class="cards">
+      <div class="card"><div class="card-label">REQUEST_INSTALL_PACKAGES</div><div class="card-value">${STATE.security.installUnknown.length}</div>
+        ${STATE.security.installUnknown.map(p => `<div class="list-item"><a href="#" style="color:var(--accent);text-decoration:none" onclick="selectPkg('${esc(p)}');return false">${esc(p)}</a></div>`).join("") || "<div class='card-note'>None</div>"}
+      </div>
+      <div class="card"><div class="card-label">Orphaned Payloads</div><div class="card-value">${STATE.security.orphanedPayloads.length}</div>
+        ${STATE.security.orphanedPayloads.map(p => `<div class="list-item" style="color:var(--crit)">! ${esc(p)}</div>`).join("") || "<div class='card-note'>None detected (installer removed after payload install)</div>"}
+      </div>
+    </div>
+    <div class="card"><div class="card-label">Non-Play-Store Install Chains</div>
+      ${STATE.installChains.map(c => `<div class="list-item"><strong>${esc(c.installer)}</strong> [${c.installed ? "installed" : "UNINSTALLED"}] &rarr; ${esc(c.children.join(", "))}</div>`).join("") || "<div class='card-note'>None detected</div>"}
+    </div>`;
+  } else if (ACTIVE_TAB === "users") {
+    titleEl.textContent = "Users";
+    subEl.textContent = "Android multi-user & work profiles";
+    body.className = "table-wrap";
+    body.innerHTML = `<table><thead><tr>
+      <th style="width:12%" class="num">User ID</th><th style="width:38%">Name</th><th style="width:20%">Status</th><th style="width:30%">Flags</th>
+    </tr></thead><tbody>${STATE.users.map(u => `
+      <tr><td class="num mono">${u.id}</td><td>${esc(u.name)}</td><td class="${u.running ? "safety-STOPPABLE" : ""}">${u.running ? "Running" : "Stopped"}</td><td class="mono">${esc(u.flags)}</td></tr>`).join("")}
+    </tbody></table>`;
+  } else if (ACTIVE_TAB === "services") {
+    titleEl.textContent = "Services";
+    subEl.textContent = "Active foreground & background Android services traced to owning packages";
+    body.className = "table-wrap";
+    const rows = STATE.services.filter(s => !query || s.owner.toLowerCase().includes(query) || s.component.toLowerCase().includes(query) || String(s.pid).includes(query));
+    body.innerHTML = `<table><thead><tr>
+      <th style="width:25%">Owning App</th><th style="width:8%" class="num">PID</th><th style="width:7%" class="num">User</th><th style="width:12%">Status</th><th style="width:48%">Service Component</th>
+    </tr></thead><tbody>${rows.map(s => `
+      <tr data-pkg="${esc(s.owner)}" onclick="selectPkg('${esc(s.owner)}')">
+        <td>${esc(s.owner)}</td>
+        <td class="num mono">${s.pid > 0 ? s.pid : "-"}</td>
+        <td class="num mono">u${s.userId}</td>
+        <td class="${s.status === "Foreground" ? "safety-STOPPABLE" : ""}">${s.status}</td>
+        <td class="mono" style="color:var(--muted)" title="${esc(s.component)}">${esc(s.component)}</td>
+      </tr>`).join("")}
+    </tbody></table>`;
+  }
+}
+
+async function renderDrawer() {
+  const d = document.getElementById("drawer");
+  if (!SELECTED_PKG || !STATE) { d.innerHTML = ""; return; }
+  const app = STATE.apps.find(a => a.package === SELECTED_PKG);
+  if (!app) {
+    d.innerHTML = `<h3>${esc(SELECTED_PKG)}</h3><div class="view-sub">Not currently running.</div>`;
+    return;
+  }
+  d.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+      <h3>${esc(app.package)}</h3>
+      <button class="btn" onclick="selectPkg(null)">&times;</button>
+    </div>
+    <div class="view-sub">UID ${app.uid} · ${app.kind} · Installer: ${esc(app.installer || "none/unknown")} (${app.installerStillInstalled ? "installed" : "not installed"})</div>
+    <div class="sec">
+      <div class="sec-title">Risk Assessment</div>
+      <span class="pill sev-${app.riskSeverity}">${app.riskScore}/100 ${app.riskSeverity}</span>
+      ${app.riskReasons.map(r => `<div class="list-item">${esc(r)}</div>`).join("") || "<div class='list-item' style='color:var(--ok)'>No risk signals detected.</div>"}
+    </div>
+    <div class="sec">
+      <div class="sec-title">Processes (${app.pids.length})</div>
+      ${app.pids.map(p => `<div class="list-item mono">PID ${p.pid} · ${p.cpu.toFixed(1)}% · ${fmtMb(p.ramKb)}<br>${esc(p.name)}${p.traced ? " <span style='color:var(--accent)'>[traced]</span>" : ""}</div>`).join("")}
+    </div>
+    <div class="sec">
+      <div class="sec-title">Child Apps Installed (${app.children.length})</div>
+      ${app.children.map(c => `<div class="list-item">${esc(c)}</div>`).join("") || "<div class='list-item' style='color:var(--muted)'>None</div>"}
+    </div>
+    <div class="sec">
+      <div class="sec-title">Scheduled Jobs (${app.jobCount}, active: ${app.activeJobCount})</div>
+      ${app.jobs.slice(0, 8).map(j => `<div class="list-item mono">[${j.active ? "ACTIVE" : "IDLE"}] #${esc(j.id)} ${esc(j.component)}</div>`).join("") || "<div class='list-item' style='color:var(--muted)'>None</div>"}
+    </div>
+    <div class="sec" id="uninstallBox"></div>`;
+}
+
+document.querySelectorAll(".nav-item").forEach(el => el.addEventListener("click", () => {
+  ACTIVE_TAB = el.dataset.tab; render();
+}));
+document.getElementById("searchBox").addEventListener("input", render);
+document.getElementById("btnRefresh").addEventListener("click", loadSnapshot);
+
+document.getElementById("btnEndTask").addEventListener("click", async () => {
+  if (!SELECTED_PKG) return;
+  const check = await fetch(`/api/stop?pkg=${encodeURIComponent(SELECTED_PKG)}&confirm=false`, { method: "POST" });
+  const data = await check.json();
+  if (!check.ok) { showBanner(`BLOCKED: ${data.reason}`, true); return; }
+  if (!window.confirm(`Force-stop ${SELECTED_PKG}?\n\nDecision: ${data.decision}\n${data.reason}`)) return;
+  const exec = await fetch(`/api/stop?pkg=${encodeURIComponent(SELECTED_PKG)}&confirm=true`, { method: "POST" });
+  const res = await exec.json();
+  showBanner(res.executed ? `Stopped ${SELECTED_PKG}.` : res.reason, !exec.ok);
+  setTimeout(loadSnapshot, 600);
+});
+
+document.getElementById("btnUninstall").addEventListener("click", async () => {
+  if (!SELECTED_PKG) return;
+  const res = await fetch(`/api/uninstall-plan?pkg=${encodeURIComponent(SELECTED_PKG)}`);
+  const plan = await res.json();
+  const box = document.getElementById("uninstallBox");
+  if (!box) return;
+  box.innerHTML = `<div class="sec-title">Uninstall Plan (${esc(plan.status)})</div>
+    ${(plan.blockers || []).map(b => `<div class="list-item" style="color:var(--warn)">! ${esc(b)}</div>`).join("")}
+    ${(plan.steps || []).map((s, i) => `<div class="list-item mono">${i + 1}. ${esc(s)}</div>`).join("")}`;
+});
+
+loadSnapshot();
+</script>
+</body>
+</html>

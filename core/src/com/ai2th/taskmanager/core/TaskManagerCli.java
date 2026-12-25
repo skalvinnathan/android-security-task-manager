@@ -40,6 +40,7 @@ public final class TaskManagerCli {
         boolean auditMode = false;
         boolean jsonMode = false;
         boolean lineageMode = false;
+        int servePort = 0;
         int watchSeconds = 0;
         int limit = 20;
         SortMode sortMode = SortMode.CPU;
@@ -61,6 +62,19 @@ public final class TaskManagerCli {
                 jsonMode = true;
             } else if ("--lineage".equals(arg)) {
                 lineageMode = true;
+            } else if ("--serve".equals(arg)) {
+                servePort = 8765;
+            } else if (arg.startsWith("--serve=")) {
+                try {
+                    servePort = Integer.parseInt(arg.substring("--serve=".length()));
+                } catch (NumberFormatException ex) {
+                    System.err.println("ERROR: Invalid --serve port: " + arg);
+                    System.exit(1);
+                }
+                if (servePort < 1024 || servePort > 65535) {
+                    System.err.println("ERROR: --serve port must be between 1024 and 65535.");
+                    System.exit(1);
+                }
             } else if ("--watch".equals(arg)) {
                 watchSeconds = 3;
             } else if (arg.startsWith("--watch=")) {
@@ -118,6 +132,17 @@ public final class TaskManagerCli {
             }
         }
 
+        if (servePort > 0) {
+            final int finalPort = servePort;
+            java.nio.file.Path htmlPath = java.nio.file.Path.of("dashboard", "index.html");
+            DashboardServer.start(finalPort, htmlPath,
+                    () -> captureDashboardData(),
+                    pkg -> runAdb("shell", "am", "force-stop", pkg));
+            // Keep daemon alive until Ctrl+C.
+            Thread.currentThread().join();
+            return;
+        }
+
         if (auditMode && sortMode == SortMode.CPU) {
             sortMode = SortMode.SCORE;
         }
@@ -158,6 +183,34 @@ public final class TaskManagerCli {
                 Thread.sleep(watchSeconds * 1000L);
             }
         } while (watchSeconds > 0);
+    }
+
+    private static DashboardServer.DashboardData captureDashboardData()
+            throws IOException, InterruptedException {
+        CapturedState state = captureState(true, SortMode.RAM);
+        String bootRaw = runAdbBestEffort("shell", "cmd", "package", "query-receivers", "--brief",
+                "-a", "android.intent.action.BOOT_COMPLETED");
+        String usersRaw = runAdbBestEffort("shell", "pm", "list", "users");
+        String abi = runAdbBestEffort("shell", "getprop", "ro.product.cpu.abi").trim();
+        String rel = runAdbBestEffort("shell", "getprop", "ro.build.version.release").trim();
+        String model = runAdbBestEffort("shell", "getprop", "ro.product.model").trim();
+
+        Set<String> systemPkgs = new java.util.HashSet<>();
+        for (PackageMetadata m : state.packages().values()) {
+            if (m.isSystemApp()) {
+                systemPkgs.add(m.packageName());
+            }
+        }
+        return new DashboardServer.DashboardData(
+                state.snapshot(),
+                state.packages(),
+                state.lineage(),
+                StartupReceiverParser.parseBootReceivers(bootRaw, systemPkgs),
+                StartupReceiverParser.parseUsers(usersRaw),
+                abi.isEmpty() ? "unknown" : abi,
+                rel.isEmpty() ? "unknown" : rel,
+                model.isEmpty() ? "Android" : model
+        );
     }
 
     private record CapturedState(
@@ -246,6 +299,7 @@ public final class TaskManagerCli {
                   --trace=<package>                Forensic trace of processes, services, jobs, wakelocks, alarms, lineage
                   --stop=<package>                 Dry-run safe stop check (add --confirm to execute)
                   --uninstall=<package>            Check uninstall blockers & remediation plan (add --confirm to remove)
+                  --serve[=port]                   Launch Windows-11-style web UI on 127.0.0.1 (default: 8765)
                   --help                           Show this help message
                 """);
     }

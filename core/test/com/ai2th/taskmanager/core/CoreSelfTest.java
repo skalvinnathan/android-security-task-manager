@@ -44,6 +44,7 @@ public final class CoreSelfTest {
         testAggregatorScoreSortAndSecurityAttribution();
         testJsonFormatterEscaping();
         testInstallerLineageDropperAndUninstallRemediation();
+        testStartupReceiversAndUsersParsing();
 
         System.out.println("PASS: " + passed + " assertion groups succeeded.");
     }
@@ -600,6 +601,33 @@ public final class CoreSelfTest {
         AppTaskSummary orphan = findById(snap, "com.payload.orphan");
         assertTrue(orphan.riskFlags().contains(RiskFlag.ORPHANED_INSTALLER), "ORPHANED_INSTALLER flagged");
         assertTrue(!orphan.installerStillInstalled(), "orphan reports installer is gone");
+    }
+
+    private static void testStartupReceiversAndUsersParsing() {
+        String bootRaw = """
+                2 receivers found:
+                  Receiver #0:
+                    priority=1000 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
+                    com.android.updater/.receiver.BootCompletedReceiver
+                  Receiver #1:
+                    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
+                    com.example.user/.AutoStart
+                """;
+        var receivers = StartupReceiverParser.parseBootReceivers(bootRaw, Set.of("com.android.updater"));
+        assertEquals(2, receivers.size(), "parsed two boot receivers");
+        assertEquals("com.example.user", receivers.get(0).packageName(), "user boot receiver sorted first");
+        assertTrue(!receivers.get(0).isSystemApp(), "user boot receiver marked non-system");
+        assertEquals(1000, receivers.get(1).priority(), "system boot receiver priority preserved");
+
+        String usersRaw = """
+                Users:
+                  UserInfo{0:Owner:c13} running
+                  UserInfo{10:Work profile:1030}
+                """;
+        var users = StartupReceiverParser.parseUsers(usersRaw);
+        assertEquals(2, users.size(), "parsed two users");
+        assertTrue(users.get(0).running(), "owner user running");
+        assertTrue(!users.get(1).running(), "work profile stopped");
     }
 
     private static AppTaskSummary findById(TaskSnapshot snap, String id) {
