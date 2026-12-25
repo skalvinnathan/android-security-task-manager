@@ -6,135 +6,257 @@
 <title>Android Security Task Manager</title>
 <style>
   :root {
-    --bg-window: #1c1c1c;
-    --bg-sidebar: #1a1a1a;
-    --bg-surface: #232323;
-    --bg-row-hover: #2d2d2d;
-    --bg-row-sel: #2c3e50;
-    --border: #323232;
-    --text: #f3f3f3;
-    --muted: #a6a6a6;
-    --accent: #60cdff;
-    --ok: #6ccb5f;
-    --warn: #fce100;
-    --high: #ff9933;
-    --crit: #ff6b6b;
+    --bg: #0f1117;
+    --sidebar: #141720;
+    --surface: #181c26;
+    --surface-2: #1f2431;
+    --hover: rgba(255,255,255,0.055);
+    --selected: rgba(76,194,255,0.14);
+    --border: rgba(255,255,255,0.075);
+    --border-strong: rgba(255,255,255,0.14);
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --subtle: #64748b;
+    --accent: #4cc2ff;
+    --accent-bg: rgba(76,194,255,0.16);
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --high: #fb923c;
+    --crit: #f87171;
+    --radius: 10px;
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0; height: 100%;
-    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-    background: var(--bg-window); color: var(--text);
-    font-size: 13px; overflow: hidden;
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at 15% 0%, #172033 0%, var(--bg) 52%);
+    color: var(--text); font-size: 13px; overflow: hidden;
+    -webkit-font-smoothing: antialiased;
   }
-  .shell { display: grid; grid-template-rows: 48px 1fr; grid-template-columns: 220px 1fr; height: 100vh; }
+  .shell {
+    display: grid;
+    grid-template-rows: 58px 1fr;
+    grid-template-columns: 238px 1fr;
+    height: 100vh;
+  }
+  /* Top glass bar */
   .topbar {
-    grid-column: 1 / 3; display: flex; align-items: center; gap: 16px;
-    padding: 0 16px; background: #202020; border-bottom: 1px solid var(--border);
+    grid-column: 1 / 3; display: flex; align-items: center; gap: 14px;
+    padding: 0 18px;
+    background: rgba(20,23,32,0.82); backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--border);
   }
-  .brand { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; min-width: 196px; }
-  .brand .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); display: inline-block; }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 214px; }
+  .brand-mark {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: linear-gradient(135deg, #2563eb 0%, #4cc2ff 100%);
+    display: grid; place-items: center; box-shadow: 0 4px 14px rgba(76,194,255,0.28);
+  }
+  .brand-title { font-weight: 600; font-size: 14px; line-height: 1.1; }
+  .brand-sub { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; margin-top: 2px; }
+  .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .search-wrap { flex: 1; max-width: 500px; margin: 0 auto; position: relative; }
+  .search-wrap svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--subtle); pointer-events: none; }
   .search {
-    flex: 1; max-width: 520px; margin: 0 auto;
-    background: #2b2b2b; border: 1px solid #3f3f3f; border-radius: 6px;
-    color: var(--text); padding: 6px 12px; font-size: 13px; outline: none;
+    width: 100%; background: rgba(255,255,255,0.05); border: 1px solid var(--border-strong);
+    border-radius: 8px; color: var(--text); padding: 8px 12px 8px 36px; font-size: 13px; outline: none;
+    transition: border-color .15s, background .15s;
   }
-  .search:focus { border-color: var(--accent); }
+  .search:focus { border-color: var(--accent); background: rgba(255,255,255,0.08); }
   .top-actions { display: flex; align-items: center; gap: 8px; }
-  button.btn {
-    background: #2c2c2c; border: 1px solid #3e3e3e; color: var(--text);
-    padding: 6px 12px; border-radius: 5px; cursor: pointer; font-size: 12px;
+  select.ctrl, button.btn {
+    background: rgba(255,255,255,0.055); border: 1px solid var(--border-strong);
+    color: var(--text); padding: 6px 11px; border-radius: 7px; font-size: 12px;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    transition: background .15s, border-color .15s, transform .08s;
   }
-  button.btn:hover:not(:disabled) { background: #383838; }
-  button.btn.primary { background: #0f6cbd; border-color: #1c7ed6; }
-  button.btn.danger { background: #5a2222; border-color: #8a3434; }
-  button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  select.ctrl option { background: #181c26; color: var(--text); }
+  button.btn:hover:not(:disabled), select.ctrl:hover { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.22); }
+  button.btn:active:not(:disabled) { transform: scale(0.98); }
+  button.btn.primary { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: rgba(76,194,255,0.45); font-weight: 500; }
+  button.btn.danger { background: rgba(248,113,113,0.14); border-color: rgba(248,113,113,0.4); color: #fca5a5; }
+  button.btn.danger:hover:not(:disabled) { background: rgba(248,113,113,0.24); }
+  button.btn:disabled { opacity: 0.38; cursor: not-allowed; }
+  /* Sidebar */
   .sidebar {
-    background: var(--bg-sidebar); border-right: 1px solid var(--border);
-    padding: 10px 6px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto;
+    background: var(--sidebar); border-right: 1px solid var(--border);
+    padding: 12px 10px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto;
   }
+  .nav-group { font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--subtle); padding: 10px 12px 4px; }
   .nav-item {
-    display: flex; align-items: center; gap: 10px; padding: 9px 12px;
-    border-radius: 5px; cursor: pointer; color: #ddd; user-select: none;
+    display: flex; align-items: center; gap: 11px; padding: 9px 12px;
+    border-radius: 8px; cursor: pointer; color: #cbd5e1; user-select: none;
+    position: relative; transition: background .12s, color .12s;
   }
-  .nav-item:hover { background: var(--bg-row-hover); }
-  .nav-item.active { background: #2d2d2d; color: #fff; font-weight: 600; position: relative; }
+  .nav-item svg { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.85; }
+  .nav-item:hover { background: var(--hover); color: #fff; }
+  .nav-item.active { background: var(--accent-bg); color: #fff; font-weight: 600; }
+  .nav-item.active svg { color: var(--accent); opacity: 1; }
   .nav-item.active::before {
-    content: ""; position: absolute; left: 0; top: 8px; bottom: 8px;
-    width: 3px; border-radius: 2px; background: var(--accent);
+    content: ""; position: absolute; left: 0; top: 9px; bottom: 9px;
+    width: 3px; border-radius: 3px; background: var(--accent);
   }
-  .nav-badge {
-    margin-left: auto; font-size: 11px; padding: 1px 6px; border-radius: 10px;
-    background: #333; color: var(--muted);
-  }
-  .nav-badge.alert { background: #5e2424; color: #ff9c9c; }
-  .nav-footer { margin-top: auto; padding: 10px 12px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--border); }
-  .main { display: grid; grid-template-columns: 1fr 0px; overflow: hidden; transition: grid-template-columns .15s ease; }
-  .main.drawer-open { grid-template-columns: 1fr 370px; }
-  .content { display: flex; flex-direction: column; overflow: hidden; padding: 14px 18px 0 18px; }
-  .view-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-  .view-title { font-size: 20px; font-weight: 600; }
-  .view-sub { color: var(--muted); font-size: 12px; }
-  .table-wrap { flex: 1; overflow: auto; border: 1px solid var(--border); border-radius: 6px 6px 0 0; background: var(--bg-surface); }
-  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  thead th {
-    position: sticky; top: 0; z-index: 2; background: #252525;
-    border-bottom: 1px solid var(--border); text-align: left;
-    padding: 8px 10px; font-weight: 600; color: #d5d5d5; cursor: pointer;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  thead th:hover { background: #303030; }
-  tbody tr { border-bottom: 1px solid #2b2b2b; cursor: pointer; }
-  tbody tr:hover { background: var(--bg-row-hover); }
-  tbody tr.selected { background: var(--bg-row-sel); }
-  tbody td {
-    padding: 6px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  .badge {
+    margin-left: auto; font-size: 10.5px; font-weight: 600; padding: 1px 7px;
+    border-radius: 999px; background: rgba(255,255,255,0.08); color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
+  .badge.alert { background: rgba(248,113,113,0.2); color: #fca5a5; }
+  .badge.warn { background: rgba(251,191,36,0.18); color: #fde68a; }
+  .sidebar-card {
+    margin-top: auto; padding: 12px; border-radius: 10px;
+    background: rgba(255,255,255,0.035); border: 1px solid var(--border); font-size: 11.5px;
+  }
+  .sidebar-card .meta-row { display: flex; justify-content: space-between; color: var(--muted); margin-top: 4px; }
+  .sidebar-card strong { color: var(--text); font-weight: 600; }
+  /* Main workspace */
+  .main { display: grid; grid-template-columns: 1fr 0px; overflow: hidden; transition: grid-template-columns .18s ease; }
+  .main.drawer-open { grid-template-columns: 1fr 400px; }
+  .content { display: flex; flex-direction: column; overflow: hidden; padding: 18px 22px 14px; gap: 12px; }
+  .view-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .view-title { font-size: 22px; font-weight: 650; letter-spacing: -0.3px; }
+  .view-sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+  .toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    padding: 5px 11px; border-radius: 999px; font-size: 11.5px; cursor: pointer;
+    border: 1px solid var(--border-strong); background: rgba(255,255,255,0.04); color: var(--muted);
+    transition: all .12s;
+  }
+  .chip:hover { color: var(--text); background: rgba(255,255,255,0.09); }
+  .chip.active { background: var(--accent-bg); border-color: rgba(76,194,255,0.5); color: #fff; font-weight: 500; }
+  /* Tables */
+  .table-wrap {
+    flex: 1; overflow: auto; border: 1px solid var(--border);
+    border-radius: var(--radius); background: var(--surface);
+  }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  thead th {
+    position: sticky; top: 0; z-index: 2;
+    background: #1d2230; border-bottom: 1px solid var(--border-strong);
+    text-align: left; padding: 10px 12px; font-size: 11.5px; font-weight: 600;
+    color: var(--muted); text-transform: uppercase; letter-spacing: .4px; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  thead th:hover { color: var(--text); background: #23293a; }
+  tbody tr { border-bottom: 1px solid rgba(255,255,255,0.045); cursor: pointer; transition: background .08s; }
+  tbody tr:hover { background: var(--hover); }
+  tbody tr.selected { background: var(--selected); }
+  tbody td {
+    padding: 8px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums; vertical-align: middle;
+  }
   .num { text-align: right; }
-  .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+  .mono { font-family: "Cascadia Code", "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+  .app-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .app-icon {
+    width: 26px; height: 26px; border-radius: 7px; flex-shrink: 0;
+    display: grid; place-items: center; font-weight: 700; font-size: 11px; color: #fff;
+    letter-spacing: -0.3px;
+  }
+  .app-meta { min-width: 0; overflow: hidden; }
+  .app-name { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+  .app-sub { font-size: 11px; color: var(--subtle); overflow: hidden; text-overflow: ellipsis; }
+  .heat { border-radius: 6px; padding: 3px 7px; display: inline-block; min-width: 62px; text-align: right; font-variant-numeric: tabular-nums; }
   .pill {
-    display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+    border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap;
   }
-  .sev-CLEAN { background: #253325; color: var(--ok); }
-  .sev-LOW { background: #2b3440; color: #9ecbff; }
-  .sev-MEDIUM { background: #3d3519; color: var(--warn); }
-  .sev-HIGH { background: #462d18; color: var(--high); }
-  .sev-CRITICAL { background: #4f1e1e; color: var(--crit); }
-  .safety-PROTECTED { color: #8ab4f8; }
-  .safety-WARN_BEFORE_STOP { color: #fdd663; }
+  .sev-CLEAN { background: rgba(52,211,153,0.14); color: var(--ok); }
+  .sev-LOW { background: rgba(96,165,250,0.16); color: #93c5fd; }
+  .sev-MEDIUM { background: rgba(251,191,36,0.16); color: var(--warn); }
+  .sev-HIGH { background: rgba(251,146,60,0.2); color: var(--high); }
+  .sev-CRITICAL { background: rgba(248,113,113,0.22); color: var(--crit); }
+  .safety-PROTECTED { color: #7dd3fc; font-weight: 500; }
+  .safety-WARN_BEFORE_STOP { color: #fde68a; }
   .safety-STOPPABLE { color: var(--ok); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  /* Cards & charts */
+  .scroll-pane { flex: 1; overflow-y: auto; padding-bottom: 18px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin-bottom: 14px; }
   .card {
-    background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px;
   }
-  .card-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-  .card-value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .card-note { font-size: 11px; color: var(--muted); margin-top: 4px; }
-  .bar { height: 8px; border-radius: 4px; background: #333; overflow: hidden; margin-top: 10px; }
-  .bar > span { display: block; height: 100%; background: var(--accent); }
-  .scroll-pane { flex: 1; overflow-y: auto; padding-bottom: 20px; }
+  .card-title { font-size: 12px; color: var(--muted); font-weight: 500; display: flex; justify-content: space-between; align-items: center; }
+  .card-kpi { font-size: 26px; font-weight: 650; margin: 6px 0 4px; font-variant-numeric: tabular-nums; letter-spacing: -0.5px; }
+  .card-note { font-size: 11.5px; color: var(--muted); }
+  .stack-bar { height: 10px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; display: flex; margin: 12px 0 8px; }
+  .stack-bar > span { height: 100%; display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--muted); }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  /* Right forensic drawer */
   .drawer {
-    background: #1e1e1e; border-left: 1px solid var(--border); overflow-y: auto; padding: 14px;
+    background: #141821; border-left: 1px solid var(--border);
+    overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px;
   }
-  .drawer h3 { margin: 0 0 4px 0; font-size: 15px; word-break: break-all; }
-  .drawer .sec { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
-  .drawer .sec-title { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin-bottom: 6px; }
-  .list-item { font-size: 12px; padding: 4px 0; border-bottom: 1px solid #262626; word-break: break-word; }
-  .status-banner {
-    padding: 8px 12px; border-radius: 6px; background: #263238; border: 1px solid #37474f;
-    font-size: 12px; margin-bottom: 10px; display: none;
+  .drawer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .drawer-head h3 { margin: 0; font-size: 15px; word-break: break-all; }
+  .drawer-sec { background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 12px; }
+  .sec-title { font-size: 10.5px; text-transform: uppercase; letter-spacing: .7px; color: var(--subtle); font-weight: 600; margin-bottom: 8px; }
+  .kv-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); }
+  .kv-row:last-child { border-bottom: 0; }
+  .kv-row span:first-child { color: var(--muted); }
+  .list-item { font-size: 12px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.05); word-break: break-word; line-height: 1.4; }
+  .list-item:last-child { border-bottom: 0; }
+  .cmd-box {
+    background: #0d1016; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+    font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; color: #cbd5e1;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 5px;
   }
-  .status-banner.show { display: block; }
-  .status-banner.err { background: #3b1e1e; border-color: #703030; }
+  .cmd-box button { flex-shrink: 0; font-size: 10px; padding: 2px 7px; }
+  .drawer-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  /* Toast + Modal */
+  #toast {
+    position: fixed; right: 20px; bottom: 20px; z-index: 50;
+    background: #1f2937; border: 1px solid var(--border-strong); color: #fff;
+    padding: 10px 15px; border-radius: 9px; font-size: 12.5px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.45); opacity: 0; transform: translateY(10px);
+    pointer-events: none; transition: opacity .2s, transform .2s;
+  }
+  #toast.show { opacity: 1; transform: translateY(0); }
+  #toast.err { background: #3b1d1d; border-color: rgba(248,113,113,0.5); color: #fecaca; }
+  #modalBackdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.62); backdrop-filter: blur(4px);
+    display: none; place-items: center; z-index: 60;
+  }
+  #modalBackdrop.show { display: grid; }
+  .modal {
+    width: min(440px, 92vw); background: #1c212e; border: 1px solid var(--border-strong);
+    border-radius: 12px; padding: 20px; box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+  }
+  .modal h4 { margin: 0 0 8px 0; font-size: 16px; }
+  .modal p { margin: 0 0 16px 0; color: var(--muted); font-size: 13px; line-height: 1.5; white-space: pre-line; }
+  .modal-btns { display: flex; justify-content: flex-end; gap: 8px; }
+  .empty { padding: 36px; text-align: center; color: var(--muted); }
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 99px; border: 2px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.24); background-clip: content-box; }
 </style>
 </head>
 <body>
 <div class="shell">
   <header class="topbar">
-    <div class="brand"><span class="dot" id="liveDot"></span><span>Task Manager</span></div>
-    <input id="searchBox" class="search" type="search" placeholder="Type a name, package, publisher, or PID to search">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+      </div>
+      <div>
+        <div class="brand-title">Task Manager</div>
+        <div class="brand-sub"><span class="live-dot" id="liveDot"></span><span id="statusLabel">Connecting…</span></div>
+      </div>
+    </div>
+    <div class="search-wrap">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="searchBox" class="search" type="search" placeholder="Search apps, packages, PIDs, services, or installers…">
+    </div>
     <div class="top-actions">
+      <select id="autoRefresh" class="ctrl" title="Auto-refresh interval">
+        <option value="0">Auto: Off</option>
+        <option value="5">Auto: 5s</option>
+        <option value="10">Auto: 10s</option>
+        <option value="30">Auto: 30s</option>
+      </select>
+      <button class="btn" id="btnExport">Export JSON</button>
       <button class="btn" id="btnRefresh">Refresh</button>
       <button class="btn danger" id="btnEndTask" disabled>End task</button>
       <button class="btn primary" id="btnUninstall" disabled>Uninstall plan</button>
@@ -142,30 +264,76 @@
   </header>
 
   <nav class="sidebar">
-    <div class="nav-item active" data-tab="processes">Processes <span class="nav-badge" id="badgeApps">0</span></div>
-    <div class="nav-item" data-tab="performance">Performance</div>
-    <div class="nav-item" data-tab="audit">Security Audit <span class="nav-badge alert" id="badgeRisk">0</span></div>
-    <div class="nav-item" data-tab="startup">Startup apps <span class="nav-badge" id="badgeStartup">0</span></div>
-    <div class="nav-item" data-tab="lineage">Lineage &amp; Dropper <span class="nav-badge" id="badgeLineage">0</span></div>
-    <div class="nav-item" data-tab="users">Users <span class="nav-badge" id="badgeUsers">0</span></div>
-    <div class="nav-item" data-tab="details">Details <span class="nav-badge" id="badgePids">0</span></div>
-    <div class="nav-item" data-tab="services">Services <span class="nav-badge" id="badgeServices">0</span></div>
-    <div class="nav-footer" id="deviceFooter">Connecting to 127.0.0.1...</div>
+    <div class="nav-group">Monitor</div>
+    <div class="nav-item active" data-tab="processes">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      Processes <span class="badge" id="badgeApps">0</span>
+    </div>
+    <div class="nav-item" data-tab="performance">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+      Performance
+    </div>
+    <div class="nav-item" data-tab="history">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+      App history <span class="badge" id="badgeHistory">0</span>
+    </div>
+    <div class="nav-group">Security</div>
+    <div class="nav-item" data-tab="audit">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      Security Audit <span class="badge alert" id="badgeRisk">0</span>
+    </div>
+    <div class="nav-item" data-tab="startup">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+      Startup apps <span class="badge" id="badgeStartup">0</span>
+    </div>
+    <div class="nav-item" data-tab="lineage">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M6 9v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V9M12 14v1"/></svg>
+      Lineage &amp; Dropper <span class="badge warn" id="badgeLineage">0</span>
+    </div>
+    <div class="nav-group">System</div>
+    <div class="nav-item" data-tab="users">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>
+      Users <span class="badge" id="badgeUsers">0</span>
+    </div>
+    <div class="nav-item" data-tab="details">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+      Details <span class="badge" id="badgePids">0</span>
+    </div>
+    <div class="nav-item" data-tab="services">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      Services <span class="badge" id="badgeServices">0</span>
+    </div>
+
+    <div class="sidebar-card" id="deviceCard">
+      <strong>Device</strong>
+      <div class="meta-row"><span>Status</span><span>Waiting…</span></div>
+    </div>
   </nav>
 
   <div class="main" id="mainGrid">
     <section class="content">
-      <div class="view-header">
+      <div class="view-head">
         <div>
           <div class="view-title" id="viewTitle">Processes</div>
-          <div class="view-sub" id="viewSub">Loading live Android telemetry...</div>
+          <div class="view-sub" id="viewSub">Fetching live Android telemetry…</div>
         </div>
-        <div class="view-sub" id="lastUpdated"></div>
+        <div class="toolbar" id="toolbar"></div>
       </div>
-      <div class="status-banner" id="banner"></div>
-      <div id="viewBody" class="table-wrap"></div>
+      <div id="viewBody" class="table-wrap"><div class="empty">Loading live telemetry from connected Android device…</div></div>
     </section>
     <aside class="drawer" id="drawer"></aside>
+  </div>
+</div>
+
+<div id="toast"></div>
+<div id="modalBackdrop">
+  <div class="modal">
+    <h4 id="modalTitle">Confirm Action</h4>
+    <p id="modalBody"></p>
+    <div class="modal-btns">
+      <button class="btn" id="modalCancel">Cancel</button>
+      <button class="btn danger" id="modalConfirm">Confirm</button>
+    </div>
   </div>
 </div>
 
@@ -173,59 +341,104 @@
 let STATE = null;
 let ACTIVE_TAB = "processes";
 let SELECTED_PKG = null;
+let FILTER = "all";
 let SORT_KEY = "ramKb";
 let SORT_DIR = -1;
+let REFRESH_TIMER = null;
+let MODAL_ACTION = null;
 const CPU_HISTORY = [];
 
+const PALETTE = ["#2563eb","#7c3aed","#0891b2","#059669","#d97706","#dc2626","#db2777","#4f46e5","#0d9488","#ca8a04"];
 const fmtMb = kb => (kb / 1024).toFixed(1) + " MB";
 const fmtGb = kb => (kb / (1024 * 1024)).toFixed(2) + " GB";
 const fmtK = kb => kb.toLocaleString() + " K";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]));
 
-function showBanner(msg, isErr = false) {
-  const b = document.getElementById("banner");
-  b.textContent = msg;
-  b.className = "status-banner show" + (isErr ? " err" : "");
+function colorFor(name) {
+  let h = 0; for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return PALETTE[h % PALETTE.length];
 }
-function hideBanner() { document.getElementById("banner").className = "status-banner"; }
+function monogram(pkg) {
+  const parts = pkg.split(".").filter(Boolean);
+  const word = parts[parts.length - 1] || "?";
+  return word.slice(0, 2).toUpperCase();
+}
+function heatStyle(val, high, med) {
+  if (val >= high) return `background:rgba(248,113,113,0.22);color:#fecaca`;
+  if (val >= med) return `background:rgba(251,191,36,0.18);color:#fde68a`;
+  if (val > 0) return `background:rgba(76,194,255,0.11);color:#e2e8f0`;
+  return `color:var(--subtle)`;
+}
+function toast(msg, isErr = false) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.className = "show" + (isErr ? " err" : "");
+  clearTimeout(t._tm); t._tm = setTimeout(() => t.className = "", 3600);
+}
+function openModal(title, body, confirmLabel, onConfirm) {
+  document.getElementById("modalTitle").textContent = title;
+  document.getElementById("modalBody").textContent = body;
+  document.getElementById("modalConfirm").textContent = confirmLabel;
+  MODAL_ACTION = onConfirm;
+  document.getElementById("modalBackdrop").classList.add("show");
+}
+function closeModal() {
+  document.getElementById("modalBackdrop").classList.remove("show");
+  MODAL_ACTION = null;
+}
+function copyText(txt) {
+  navigator.clipboard?.writeText(txt).then(() => toast("Copied command to clipboard."));
+}
 
 async function loadSnapshot() {
   try {
-    document.getElementById("btnRefresh").textContent = "Loading...";
+    document.getElementById("btnRefresh").textContent = "Syncing…";
     const res = await fetch("/api/snapshot", { cache: "no-store" });
     if (!res.ok) throw new Error("HTTP " + res.status);
     STATE = await res.json();
     const totalCpu = Math.min(100, STATE.apps.reduce((s, a) => s + (a.cpu || 0), 0));
     CPU_HISTORY.push(totalCpu);
-    if (CPU_HISTORY.length > 30) CPU_HISTORY.shift();
-    updateBadges();
+    if (CPU_HISTORY.length > 32) CPU_HISTORY.shift();
+    updateSidebar();
     render();
-    document.getElementById("lastUpdated").textContent = "Updated " + new Date().toLocaleTimeString();
+    if (SELECTED_PKG) renderDrawer();
+    document.getElementById("statusLabel").textContent = "Live · " + new Date().toLocaleTimeString();
     document.getElementById("liveDot").style.background = "var(--ok)";
-    hideBanner();
   } catch (e) {
     document.getElementById("liveDot").style.background = "var(--crit)";
-    showBanner("Failed to fetch live telemetry: " + e.message, true);
+    document.getElementById("statusLabel").textContent = "Disconnected";
+    toast("Failed to sync telemetry: " + e.message, true);
   } finally {
     document.getElementById("btnRefresh").textContent = "Refresh";
   }
 }
 
-function updateBadges() {
+function updateSidebar() {
   if (!STATE) return;
   document.getElementById("badgeApps").textContent = STATE.apps.length;
+  document.getElementById("badgeHistory").textContent = (STATE.appHistory || []).length;
   document.getElementById("badgeRisk").textContent = STATE.apps.filter(a => a.riskScore >= 20).length;
   document.getElementById("badgeStartup").textContent = STATE.startup.length;
   document.getElementById("badgeLineage").textContent = STATE.security.installUnknown.length;
   document.getElementById("badgeUsers").textContent = STATE.users.length;
   document.getElementById("badgePids").textContent = STATE.apps.reduce((s, a) => s + a.pids.length, 0);
   document.getElementById("badgeServices").textContent = STATE.services.length;
-  document.getElementById("deviceFooter").innerHTML =
-    `<strong>${esc(STATE.device.model)}</strong><br>Android ${esc(STATE.device.androidVersion)} · ${esc(STATE.device.abi)}<br>Wake: ${esc(STATE.device.wakefulness)}`;
+  const bat = STATE.battery || {};
+  document.getElementById("deviceCard").innerHTML = `
+    <strong>${esc(STATE.device.model)}</strong>
+    <div class="meta-row"><span>OS / ABI</span><span>Android ${esc(STATE.device.androidVersion)} · ${esc(STATE.device.abi)}</span></div>
+    <div class="meta-row"><span>Battery</span><span>${bat.level ?? "-"}% (${bat.temperatureC ?? "-"}°C)</span></div>
+    <div class="meta-row"><span>Private DNS</span><span>${STATE.network?.privateDnsEnabled ? "On" : "Off"}</span></div>
+    <div class="meta-row"><span>VPN</span><span>${STATE.network?.vpnActive ? "Active" : "Off"}</span></div>`;
 }
 
 function q() { return document.getElementById("searchBox").value.trim().toLowerCase(); }
-
+function setFilter(f) { FILTER = f; render(); }
+function setSort(k) {
+  if (SORT_KEY === k) SORT_DIR *= -1;
+  else { SORT_KEY = k; SORT_DIR = k === "package" ? 1 : -1; }
+  render();
+}
 function selectPkg(pkg) {
   SELECTED_PKG = pkg;
   const app = STATE?.apps.find(a => a.package === pkg);
@@ -233,19 +446,21 @@ function selectPkg(pkg) {
   document.getElementById("btnUninstall").disabled = !pkg;
   document.getElementById("mainGrid").classList.toggle("drawer-open", !!pkg);
   renderDrawer();
-  renderActiveHighlight();
-}
-
-function renderActiveHighlight() {
   document.querySelectorAll("tbody tr[data-pkg]").forEach(tr => {
     tr.classList.toggle("selected", tr.dataset.pkg === SELECTED_PKG);
   });
 }
-
-function setSort(key) {
-  if (SORT_KEY === key) SORT_DIR *= -1;
-  else { SORT_KEY = key; SORT_DIR = key === "package" || key === "name" ? 1 : -1; }
+function switchTab(tab) {
+  ACTIVE_TAB = tab;
+  FILTER = "all";
   render();
+}
+
+function renderToolbar(chips) {
+  const tb = document.getElementById("toolbar");
+  tb.innerHTML = chips.map(c =>
+    `<span class="chip ${FILTER === c.id ? "active" : ""}" onclick="setFilter('${c.id}')">${c.label}</span>`
+  ).join("");
 }
 
 function render() {
@@ -259,254 +474,399 @@ function render() {
 
   if (ACTIVE_TAB === "processes") {
     titleEl.textContent = "Processes";
-    subEl.textContent = `RAM ${fmtGb(STATE.memory.usedRamKb)} / ${fmtGb(STATE.memory.totalRamKb)} (${STATE.memory.usedPercent}%) · ${fmtGb(STATE.memory.trueFreeRamKb)} free (+ ${fmtGb(STATE.memory.cachedTotalKb)} cached)`;
+    subEl.textContent = `${fmtGb(STATE.memory.usedRamKb)} / ${fmtGb(STATE.memory.totalRamKb)} RAM (${STATE.memory.usedPercent}%) · ${fmtGb(STATE.memory.trueFreeRamKb)} free + ${fmtGb(STATE.memory.cachedTotalKb)} cached`;
+    renderToolbar([
+      {id:"all", label:"All"}, {id:"user", label:"User apps"}, {id:"system", label:"System"},
+      {id:"risk", label:"Risk ≥ 20"}, {id:"install", label:"Can install APKs"}
+    ]);
     body.className = "table-wrap";
-    const rows = STATE.apps
-      .filter(a => !query || a.package.toLowerCase().includes(query) || (a.installer || "").toLowerCase().includes(query) || a.pids.some(p => String(p.pid).includes(query)))
-      .slice()
-      .sort((a, b) => (a[SORT_KEY] > b[SORT_KEY] ? 1 : a[SORT_KEY] < b[SORT_KEY] ? -1 : 0) * SORT_DIR);
-    body.innerHTML = `<table>
+    const installSet = new Set(STATE.security.installUnknown);
+    const rows = STATE.apps.filter(a => {
+      if (query && !a.package.toLowerCase().includes(query) && !(a.installer || "").toLowerCase().includes(query) && !a.pids.some(p => String(p.pid).includes(query))) return false;
+      if (FILTER === "user") return a.kind === "USER_APP";
+      if (FILTER === "system") return a.isSystem || a.kind === "CORE_SYSTEM";
+      if (FILTER === "risk") return a.riskScore >= 20;
+      if (FILTER === "install") return installSet.has(a.package);
+      return true;
+    }).slice().sort((a, b) => (a[SORT_KEY] > b[SORT_KEY] ? 1 : a[SORT_KEY] < b[SORT_KEY] ? -1 : 0) * SORT_DIR);
+
+    body.innerHTML = rows.length ? `<table>
       <thead><tr>
-        <th style="width:28%" onclick="setSort('package')">Name</th>
-        <th style="width:10%" class="num" onclick="setSort('riskScore')">Risk</th>
-        <th style="width:9%" class="num" onclick="setSort('cpu')">CPU</th>
-        <th style="width:11%" class="num" onclick="setSort('ramKb')">Memory</th>
-        <th style="width:8%" class="num" onclick="setSort('ramPercent')">RAM %</th>
+        <th style="width:30%" onclick="setSort('package')">Application</th>
+        <th style="width:12%" class="num" onclick="setSort('riskScore')">Risk</th>
+        <th style="width:10%" class="num" onclick="setSort('cpu')">CPU</th>
+        <th style="width:12%" class="num" onclick="setSort('ramKb')">Memory</th>
         <th style="width:8%" class="num">Svc/Job</th>
-        <th style="width:12%">Safety</th>
-        <th style="width:14%">Installer</th>
+        <th style="width:13%">Safety</th>
+        <th style="width:15%">Installer</th>
       </tr></thead>
       <tbody>${rows.map(a => `
         <tr data-pkg="${esc(a.package)}" class="${a.package === SELECTED_PKG ? "selected" : ""}" onclick="selectPkg('${esc(a.package)}')">
-          <td title="${esc(a.package)}">${esc(a.package)}${a.processCount > 1 ? ` <span style="color:var(--muted)">(${a.processCount})</span>` : ""}</td>
+          <td><div class="app-cell">
+            <div class="app-icon" style="background:${colorFor(a.package)}">${esc(monogram(a.package))}</div>
+            <div class="app-meta">
+              <div class="app-name" title="${esc(a.package)}">${esc(a.package)}</div>
+              <div class="app-sub">${a.processCount} proc · ${a.kind.replace(/_/g," ")}${a.isForeground ? " · Foreground" : ""}</div>
+            </div>
+          </div></td>
           <td class="num"><span class="pill sev-${a.riskSeverity}">${a.riskScore} ${a.riskSeverity}</span></td>
-          <td class="num">${a.cpu.toFixed(1)}%</td>
-          <td class="num">${fmtMb(a.ramKb)}</td>
-          <td class="num">${a.ramPercent.toFixed(1)}%</td>
-          <td class="num">${a.serviceCount}/${a.jobCount}</td>
+          <td class="num"><span class="heat" style="${heatStyle(a.cpu, 10, 3)}">${a.cpu.toFixed(1)}%</span></td>
+          <td class="num"><span class="heat" style="${heatStyle(a.ramKb / 1024, 250, 140)}">${fmtMb(a.ramKb)}</span></td>
+          <td class="num mono">${a.serviceCount}/${a.jobCount}</td>
           <td class="safety-${a.safety}">${a.safety.replace(/_/g, " ")}</td>
           <td style="color:var(--muted)">${esc(a.installer || (a.isSystem ? "preinstalled" : "unknown"))}</td>
         </tr>`).join("")}
-      </tbody></table>`;
-  } else if (ACTIVE_TAB === "details") {
-    titleEl.textContent = "Details";
-    subEl.textContent = "Flat process table — Windows 11 Details view mapped to Android PIDs";
-    body.className = "table-wrap";
-    const flat = [];
-    for (const a of STATE.apps) {
-      for (const p of a.pids) {
-        flat.push({
-          name: p.name, pid: p.pid, pkg: a.package,
-          status: a.isForeground ? "Foreground" : "Running",
-          uid: a.uid >= 0 ? a.uid : "sys", cpu: p.cpu, ramKb: p.ramKb,
-          abi: STATE.device.abi,
-          desc: (p.traced ? "[traced -> " + a.package + "] " : "") + (a.installer || (a.isSystem ? "System" : a.kind))
-        });
-      }
-    }
-    const filtered = flat
-      .filter(r => !query || r.name.toLowerCase().includes(query) || r.pkg.toLowerCase().includes(query) || String(r.pid).includes(query))
-      .sort((a, b) => (a.ramKb > b.ramKb ? -1 : 1));
-    body.innerHTML = `<table>
-      <thead><tr>
-        <th style="width:28%">Name</th>
-        <th style="width:7%" class="num">PID</th>
-        <th style="width:10%">Status</th>
-        <th style="width:8%" class="num">UID</th>
-        <th style="width:7%" class="num">CPU</th>
-        <th style="width:11%" class="num">Memory (RSS)</th>
-        <th style="width:10%">Architecture</th>
-        <th style="width:19%">Description / Owner</th>
-      </tr></thead>
-      <tbody>${filtered.map(r => `
-        <tr data-pkg="${esc(r.pkg)}" class="${r.pkg === SELECTED_PKG ? "selected" : ""}" onclick="selectPkg('${esc(r.pkg)}')">
-          <td class="mono" title="${esc(r.name)}">${esc(r.name)}</td>
-          <td class="num mono">${r.pid}</td>
-          <td>${r.status}</td>
-          <td class="num mono">${r.uid}</td>
-          <td class="num mono">${r.cpu.toFixed(1)}%</td>
-          <td class="num mono">${fmtK(r.ramKb)}</td>
-          <td class="mono">${esc(r.abi)}</td>
-          <td style="color:var(--muted)" title="${esc(r.desc)}">${esc(r.desc)}</td>
-        </tr>`).join("")}
-      </tbody></table>`;
+      </tbody></table>` : `<div class="empty">No matching processes.</div>`;
   } else if (ACTIVE_TAB === "performance") {
     titleEl.textContent = "Performance";
-    subEl.textContent = `Load Average: ${STATE.device.loadAverage} · CPU Window: ${STATE.device.cpuWindow}`;
+    subEl.textContent = `${STATE.device.cpuCores} CPU cores · Load ${STATE.device.loadAverage} · ${STATE.device.cpuWindow}`;
+    renderToolbar([]);
     body.className = "scroll-pane";
-    const m = STATE.memory;
+    const m = STATE.memory, st = STATE.storage || {}, bat = STATE.battery || {}, net = STATE.network || {};
     const swapPct = m.swapTotalKb > 0 ? Math.round((m.swapUsedKb * 1000) / m.swapTotalKb) / 10 : 0;
-    const pts = CPU_HISTORY.map((v, i) => `${(i / Math.max(1, CPU_HISTORY.length - 1)) * 100},${100 - Math.min(100, v)}`).join(" ");
-    body.innerHTML = `<div class="cards">
-      <div class="card">
-        <div class="card-label">Memory (RAM)</div>
-        <div class="card-value">${fmtGb(m.usedRamKb)} / ${fmtGb(m.totalRamKb)}</div>
-        <div class="bar"><span style="width:${m.usedPercent}%"></span></div>
-        <div class="card-note">${m.usedPercent}% used · ${fmtGb(m.trueFreeRamKb)} truly free · ${fmtGb(m.cachedTotalKb)} cached</div>
+    const compTotal = Math.max(1, (m.usedRamKb || 0) + (m.cachedTotalKb || 0) + (m.trueFreeRamKb || 0));
+    const usedPct = (m.usedRamKb || 0) / compTotal * 100;
+    const cachedPct = (m.cachedTotalKb || 0) / compTotal * 100;
+    const freePct = (m.trueFreeRamKb || 0) / compTotal * 100;
+    const ringR = 36, ringC = 2 * Math.PI * ringR;
+    const ringOffset = ringC - (Math.min(100, m.usedPercent) / 100) * ringC;
+    const linePts = CPU_HISTORY.length > 1
+      ? CPU_HISTORY.map((v, i) => `${(i / (CPU_HISTORY.length - 1)) * 100},${100 - Math.min(100, v)}`).join(" ")
+      : "0,75 100,75";
+    body.innerHTML = `<div class="grid-4">
+      <div class="card" style="display:flex;align-items:center;gap:14px">
+        <svg width="86" height="86" viewBox="0 0 86 86">
+          <circle cx="43" cy="43" r="${ringR}" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="9"/>
+          <circle cx="43" cy="43" r="${ringR}" fill="none" stroke="#4cc2ff" stroke-width="9"
+            stroke-dasharray="${ringC}" stroke-dashoffset="${ringOffset}" stroke-linecap="round"
+            transform="rotate(-90 43 43)"/>
+          <text x="43" y="47" text-anchor="middle" fill="#fff" font-size="14" font-weight="600">${Math.round(m.usedPercent)}%</text>
+        </svg>
+        <div>
+          <div class="card-title">Memory (RAM)</div>
+          <div class="card-kpi" style="font-size:20px">${fmtGb(m.usedRamKb)}</div>
+          <div class="card-note">of ${fmtGb(m.totalRamKb)} (${esc(m.status)})</div>
+        </div>
       </div>
       <div class="card">
-        <div class="card-label">Swap / ZRAM</div>
-        <div class="card-value">${fmtGb(m.swapUsedKb)} / ${fmtGb(m.swapTotalKb)}</div>
-        <div class="bar"><span style="width:${swapPct}%;background:#c586c0"></span></div>
-        <div class="card-note">${swapPct}% compressed swap · Memory status: ${esc(m.status)}</div>
+        <div class="card-title"><span>Internal Storage</span><span>${st.usedPercent ?? 0}%</span></div>
+        <div class="card-kpi">${fmtGb(st.usedKb || 0)}</div>
+        <div class="stack-bar"><span style="width:${st.usedPercent || 0}%;background:#a78bfa"></span></div>
+        <div class="card-note">${fmtGb(st.freeKb || 0)} free of ${fmtGb(st.totalKb || 0)}</div>
       </div>
       <div class="card">
-        <div class="card-label">Device &amp; Architecture</div>
-        <div class="card-value">${esc(STATE.device.abi)}</div>
-        <div class="card-note">${esc(STATE.device.model)} · Android ${esc(STATE.device.androidVersion)} · Wakefulness: ${esc(STATE.device.wakefulness)}</div>
+        <div class="card-title"><span>Battery</span><span>${esc(bat.status || "")}</span></div>
+        <div class="card-kpi">${bat.level ?? "-"}%</div>
+        <div class="stack-bar"><span style="width:${Math.max(0, bat.level || 0)}%;background:var(--ok)"></span></div>
+        <div class="card-note">${bat.temperatureC ?? 0}°C · ${esc(bat.health || "")} · ${esc(bat.powerSource || "")}</div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span>Network &amp; Privacy</span><span>${net.vpnActive ? "VPN ON" : "No VPN"}</span></div>
+        <div class="card-kpi" style="font-size:16px;word-break:break-all">${esc(net.privateDnsEnabled ? (net.privateDnsHost || "Active") : "Standard DNS")}</div>
+        <div class="card-note">Private DNS: ${net.privateDnsEnabled ? "Enabled" : "Off"} · Net ID: ${esc(net.activeNetworkId || "-")}</div>
       </div>
     </div>
-    <div class="card">
-      <div class="card-label">Active App CPU Snapshot (click Refresh to append samples)</div>
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" style="width:100%;height:150px;background:#161616;border:1px solid var(--border);border-radius:4px">
-        <polyline fill="none" stroke="#60cdff" stroke-width="1.5" points="${CPU_HISTORY.length > 1 ? pts : "0,80 100,80"}"></polyline>
-      </svg>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title"><span>RAM Composition</span><span>ZRAM ${swapPct}% (${fmtGb(m.swapUsedKb)} / ${fmtGb(m.swapTotalKb)})</span></div>
+        <div class="stack-bar" style="height:14px">
+          <span style="width:${usedPct.toFixed(1)}%;background:#4cc2ff"></span>
+          <span style="width:${cachedPct.toFixed(1)}%;background:#818cf8"></span>
+          <span style="width:${Math.max(2, freePct).toFixed(1)}%;background:#34d399"></span>
+        </div>
+        <div class="legend">
+          <span><i style="background:#4cc2ff"></i>Used ${fmtGb(m.usedRamKb)}</span>
+          <span><i style="background:#818cf8"></i>Cached ${fmtGb(m.cachedTotalKb)}</span>
+          <span><i style="background:#34d399"></i>Truly free ${fmtGb(m.trueFreeRamKb)}</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span>Active CPU Utilization History</span><span>${CPU_HISTORY.length} sample(s)</span></div>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" style="width:100%;height:120px;margin-top:8px;background:rgba(0,0,0,0.22);border:1px solid var(--border);border-radius:8px">
+          <polygon fill="rgba(76,194,255,0.16)" points="0,100 ${linePts} 100,100"></polygon>
+          <polyline fill="none" stroke="#4cc2ff" stroke-width="1.8" points="${linePts}"></polyline>
+        </svg>
+      </div>
     </div>`;
+  } else if (ACTIVE_TAB === "history") {
+    titleEl.textContent = "App history";
+    subEl.textContent = "UsageStats foreground vs. background service time — highlights stealth apps never opened by the user";
+    renderToolbar([{id:"all",label:"All"},{id:"stealth",label:"Stealth background"}]);
+    body.className = "table-wrap";
+    const rows = (STATE.appHistory || []).filter(r => {
+      if (query && !r.package.toLowerCase().includes(query)) return false;
+      if (FILTER === "stealth") return r.stealth;
+      return true;
+    });
+    body.innerHTML = rows.length ? `<table>
+      <thead><tr>
+        <th style="width:34%">Package</th>
+        <th style="width:13%" class="num">Foreground</th>
+        <th style="width:13%" class="num">Bg Service (FS)</th>
+        <th style="width:10%" class="num">Launches</th>
+        <th style="width:17%">Last Used</th>
+        <th style="width:13%">Flag</th>
+      </tr></thead><tbody>${rows.map(r => `
+        <tr data-pkg="${esc(r.package)}" onclick="selectPkg('${esc(r.package)}')">
+          <td><div class="app-cell"><div class="app-icon" style="background:${colorFor(r.package)}">${esc(monogram(r.package))}</div><div class="app-name">${esc(r.package)}</div></div></td>
+          <td class="num mono">${esc(r.fgTime)}</td>
+          <td class="num mono">${esc(r.fsTime)}</td>
+          <td class="num mono">${r.launches}</td>
+          <td class="mono" style="color:var(--muted)">${esc(r.lastUsed.startsWith("1970-") ? "never" : r.lastUsed)}</td>
+          <td>${r.stealth ? `<span class="pill sev-HIGH">STEALTH BG</span>` : `<span class="pill sev-CLEAN">Normal</span>`}</td>
+        </tr>`).join("")}
+      </tbody></table>` : `<div class="empty">No usage records matching filter.</div>`;
   } else if (ACTIVE_TAB === "audit") {
     titleEl.textContent = "Security Audit";
-    subEl.textContent = "High-abuse Android hooks, unexplained installers, and weighted threat scores (0–100)";
+    subEl.textContent = "Weighted 0–100 threat score across high-abuse Android hooks, installers, and resource anomalies";
+    renderToolbar([]);
     body.className = "scroll-pane";
     const s = STATE.security;
     const flagged = STATE.apps.filter(a => a.riskScore > 0 && (!query || a.package.toLowerCase().includes(query)))
       .sort((a, b) => b.riskScore - a.riskScore);
-    body.innerHTML = `<div class="cards">
-      <div class="card"><div class="card-label">Accessibility Services</div><div class="card-value">${s.accessibility.length}</div><div class="card-note">${esc(s.accessibility.join(", ") || "None enabled")}</div></div>
-      <div class="card"><div class="card-label">Notification Listeners</div><div class="card-value">${s.notificationListeners.length}</div><div class="card-note">${esc(s.notificationListeners.join(", ") || "None enabled")}</div></div>
-      <div class="card"><div class="card-label">Device Admins</div><div class="card-value">${s.deviceAdmins.length}</div><div class="card-note">${esc(s.deviceAdmins.join(", ") || "None active")}</div></div>
-      <div class="card"><div class="card-label">Can Install APKs</div><div class="card-value">${s.installUnknown.length}</div><div class="card-note">REQUEST_INSTALL_PACKAGES allowed</div></div>
+    body.innerHTML = `<div class="grid-4">
+      <div class="card"><div class="card-title">Accessibility Services</div><div class="card-kpi" style="color:${s.accessibility.length ? "var(--crit)" : "var(--ok)"}">${s.accessibility.length}</div><div class="card-note">${esc(s.accessibility.join(", ") || "None enabled")}</div></div>
+      <div class="card"><div class="card-title">Notification Listeners</div><div class="card-kpi">${s.notificationListeners.length}</div><div class="card-note">${esc(s.notificationListeners.join(", ") || "None enabled")}</div></div>
+      <div class="card"><div class="card-title">Device Admins</div><div class="card-kpi" style="color:${s.deviceAdmins.length ? "var(--high)" : "var(--ok)"}">${s.deviceAdmins.length}</div><div class="card-note">${esc(s.deviceAdmins.join(", ") || "None active")}</div></div>
+      <div class="card"><div class="card-title">Can Install APKs</div><div class="card-kpi">${s.installUnknown.length}</div><div class="card-note">${s.overlayAllowed.length} overlay-enabled · ${s.orphanedPayloads.length} orphan(s)</div></div>
     </div>
-    <div class="table-wrap" style="border-radius:6px">
+    <div class="table-wrap" style="flex:none">
       <table><thead><tr>
-        <th style="width:12%">Score</th><th style="width:26%">Package</th><th style="width:14%">Installer</th><th style="width:48%">Reasons</th>
+        <th style="width:14%">Score</th><th style="width:26%">Package</th><th style="width:15%">Installer</th><th style="width:45%">Risk Reasons</th>
       </tr></thead><tbody>${flagged.map(a => `
         <tr data-pkg="${esc(a.package)}" onclick="selectPkg('${esc(a.package)}')">
           <td><span class="pill sev-${a.riskSeverity}">${a.riskScore} ${a.riskSeverity}</span></td>
           <td>${esc(a.package)}</td>
           <td style="color:var(--muted)">${esc(a.installer || "none/unknown")}</td>
-          <td style="white-space:normal;color:#d6d6d6">${esc(a.riskReasons.join(" · "))}</td>
+          <td style="white-space:normal;color:#cbd5e1">${esc(a.riskReasons.join(" · "))}</td>
         </tr>`).join("")}
       </tbody></table>
     </div>`;
   } else if (ACTIVE_TAB === "startup") {
     titleEl.textContent = "Startup apps";
-    subEl.textContent = "Android BOOT_COMPLETED receivers (auto-start on reboot)";
+    subEl.textContent = "BOOT_COMPLETED auto-start receivers executed on device reboot";
+    renderToolbar([{id:"all",label:"All"},{id:"user",label:"User apps"},{id:"system",label:"System"}]);
     body.className = "table-wrap";
-    const rows = STATE.startup.filter(r => !query || r.package.toLowerCase().includes(query) || r.component.toLowerCase().includes(query));
-    body.innerHTML = `<table>
-      <thead><tr>
-        <th style="width:28%">Package</th><th style="width:12%">Origin</th><th style="width:12%" class="num">Priority</th><th style="width:48%">Receiver Component</th>
-      </tr></thead><tbody>${rows.map(r => `
-        <tr data-pkg="${esc(r.package)}" onclick="selectPkg('${esc(r.package)}')">
-          <td>${esc(r.package)}</td>
-          <td class="${r.isSystem ? "safety-WARN_BEFORE_STOP" : "safety-STOPPABLE"}">${r.isSystem ? "System" : "User app"}</td>
-          <td class="num mono">${r.priority}</td>
-          <td class="mono" style="color:var(--muted)">${esc(r.component)}</td>
-        </tr>`).join("")}
-      </tbody></table>`;
+    const rows = STATE.startup.filter(r => {
+      if (query && !r.package.toLowerCase().includes(query) && !r.component.toLowerCase().includes(query)) return false;
+      if (FILTER === "user") return !r.isSystem;
+      if (FILTER === "system") return r.isSystem;
+      return true;
+    });
+    body.innerHTML = `<table><thead><tr>
+      <th style="width:28%">Package</th><th style="width:12%">Origin</th><th style="width:12%" class="num">Priority</th><th style="width:48%">Receiver Component</th>
+    </tr></thead><tbody>${rows.map(r => `
+      <tr data-pkg="${esc(r.package)}" onclick="selectPkg('${esc(r.package)}')">
+        <td>${esc(r.package)}</td>
+        <td><span class="pill ${r.isSystem ? "sev-LOW" : "sev-MEDIUM"}">${r.isSystem ? "System" : "User app"}</span></td>
+        <td class="num mono">${r.priority}</td>
+        <td class="mono" style="color:var(--muted)">${esc(r.component)}</td>
+      </tr>`).join("")}
+    </tbody></table>`;
   } else if (ACTIVE_TAB === "lineage") {
     titleEl.textContent = "Lineage & Dropper Detection";
-    subEl.textContent = "Apps allowed to install APKs, non-store install chains, and orphaned leftover payloads";
+    subEl.textContent = "Trace which apps can install APKs, parent → child chains, and orphaned leftover payloads";
+    renderToolbar([]);
     body.className = "scroll-pane";
-    body.innerHTML = `<div class="cards">
-      <div class="card"><div class="card-label">REQUEST_INSTALL_PACKAGES</div><div class="card-value">${STATE.security.installUnknown.length}</div>
-        ${STATE.security.installUnknown.map(p => `<div class="list-item"><a href="#" style="color:var(--accent);text-decoration:none" onclick="selectPkg('${esc(p)}');return false">${esc(p)}</a></div>`).join("") || "<div class='card-note'>None</div>"}
+    body.innerHTML = `<div class="grid-2">
+      <div class="card"><div class="card-title"><span>Apps Allowed to Install APKs</span><span>${STATE.security.installUnknown.length}</span></div>
+        ${STATE.security.installUnknown.map(p => `<div class="list-item" style="display:flex;justify-content:space-between;align-items:center">
+          <a href="#" style="color:var(--accent);text-decoration:none" onclick="selectPkg('${esc(p)}');return false">${esc(p)}</a>
+          <button class="btn danger" style="padding:3px 9px;font-size:11px" onclick="promptRevokeOp('${esc(p)}','REQUEST_INSTALL_PACKAGES')">Revoke</button>
+        </div>`).join("") || "<div class='card-note' style='margin-top:8px'>None</div>"}
       </div>
-      <div class="card"><div class="card-label">Orphaned Payloads</div><div class="card-value">${STATE.security.orphanedPayloads.length}</div>
-        ${STATE.security.orphanedPayloads.map(p => `<div class="list-item" style="color:var(--crit)">! ${esc(p)}</div>`).join("") || "<div class='card-note'>None detected (installer removed after payload install)</div>"}
+      <div class="card"><div class="card-title"><span>Orphaned Payloads</span><span>${STATE.security.orphanedPayloads.length}</span></div>
+        ${STATE.security.orphanedPayloads.map(p => `<div class="list-item" style="color:var(--crit)">! ${esc(p)}</div>`).join("") || "<div class='card-note' style='margin-top:8px'>None detected — no leftover apps from uninstalled droppers.</div>"}
       </div>
     </div>
-    <div class="card"><div class="card-label">Non-Play-Store Install Chains</div>
-      ${STATE.installChains.map(c => `<div class="list-item"><strong>${esc(c.installer)}</strong> [${c.installed ? "installed" : "UNINSTALLED"}] &rarr; ${esc(c.children.join(", "))}</div>`).join("") || "<div class='card-note'>None detected</div>"}
+    <div class="card"><div class="card-title" style="margin-bottom:8px"><span>Non-Play-Store Install Chains</span><span>${STATE.installChains.length}</span></div>
+      ${STATE.installChains.map(c => `<div class="list-item"><strong>${esc(c.installer)}</strong> <span class="pill ${c.installed ? "sev-MEDIUM" : "sev-CRITICAL"}">${c.installed ? "installed" : "UNINSTALLED"}</span> &rarr; ${esc(c.children.join(", "))}</div>`).join("") || "<div class='card-note'>None detected</div>"}
     </div>`;
   } else if (ACTIVE_TAB === "users") {
     titleEl.textContent = "Users";
-    subEl.textContent = "Android multi-user & work profiles";
+    subEl.textContent = "Android user accounts & work profiles";
+    renderToolbar([]);
     body.className = "table-wrap";
     body.innerHTML = `<table><thead><tr>
       <th style="width:12%" class="num">User ID</th><th style="width:38%">Name</th><th style="width:20%">Status</th><th style="width:30%">Flags</th>
     </tr></thead><tbody>${STATE.users.map(u => `
-      <tr><td class="num mono">${u.id}</td><td>${esc(u.name)}</td><td class="${u.running ? "safety-STOPPABLE" : ""}">${u.running ? "Running" : "Stopped"}</td><td class="mono">${esc(u.flags)}</td></tr>`).join("")}
+      <tr><td class="num mono">${u.id}</td><td>${esc(u.name)}</td><td><span class="pill ${u.running ? "sev-CLEAN" : "sev-LOW"}">${u.running ? "Running" : "Stopped"}</span></td><td class="mono">${esc(u.flags)}</td></tr>`).join("")}
+    </tbody></table>`;
+  } else if (ACTIVE_TAB === "details") {
+    titleEl.textContent = "Details";
+    subEl.textContent = "Flat OS process table mapped from Windows 11 Details view";
+    renderToolbar([]);
+    body.className = "table-wrap";
+    const flat = [];
+    for (const a of STATE.apps) {
+      for (const p of a.pids) {
+        flat.push({ name:p.name, pid:p.pid, pkg:a.package, status:a.isForeground ? "Foreground" : "Running",
+          uid:a.uid >= 0 ? a.uid : "sys", cpu:p.cpu, ramKb:p.ramKb, abi:STATE.device.abi,
+          desc:(p.traced ? "[traced → " + a.package + "] " : "") + (a.installer || (a.isSystem ? "System" : a.kind)) });
+      }
+    }
+    const filtered = flat.filter(r => !query || r.name.toLowerCase().includes(query) || r.pkg.toLowerCase().includes(query) || String(r.pid).includes(query))
+      .sort((a, b) => b.ramKb - a.ramKb);
+    body.innerHTML = `<table><thead><tr>
+      <th style="width:29%">Name</th><th style="width:7%" class="num">PID</th><th style="width:10%">Status</th>
+      <th style="width:8%" class="num">UID</th><th style="width:8%" class="num">CPU</th>
+      <th style="width:12%" class="num">Memory (RSS)</th><th style="width:10%">Arch</th><th style="width:16%">Owner / Origin</th>
+    </tr></thead><tbody>${filtered.map(r => `
+      <tr data-pkg="${esc(r.pkg)}" class="${r.pkg === SELECTED_PKG ? "selected" : ""}" onclick="selectPkg('${esc(r.pkg)}')">
+        <td class="mono" title="${esc(r.name)}">${esc(r.name)}</td>
+        <td class="num mono">${r.pid}</td>
+        <td>${r.status}</td>
+        <td class="num mono">${r.uid}</td>
+        <td class="num"><span class="heat" style="${heatStyle(r.cpu, 10, 3)}">${r.cpu.toFixed(1)}%</span></td>
+        <td class="num mono">${fmtK(r.ramKb)}</td>
+        <td class="mono">${esc(r.abi)}</td>
+        <td style="color:var(--muted)" title="${esc(r.desc)}">${esc(r.desc)}</td>
+      </tr>`).join("")}
     </tbody></table>`;
   } else if (ACTIVE_TAB === "services") {
     titleEl.textContent = "Services";
-    subEl.textContent = "Active foreground & background Android services traced to owning packages";
+    subEl.textContent = "Active foreground & background Android services attributed to owning packages";
+    renderToolbar([{id:"all",label:"All"},{id:"fg",label:"Foreground"},{id:"bg",label:"Background"}]);
     body.className = "table-wrap";
-    const rows = STATE.services.filter(s => !query || s.owner.toLowerCase().includes(query) || s.component.toLowerCase().includes(query) || String(s.pid).includes(query));
+    const rows = STATE.services.filter(s => {
+      if (query && !s.owner.toLowerCase().includes(query) && !s.component.toLowerCase().includes(query) && !String(s.pid).includes(query)) return false;
+      if (FILTER === "fg") return s.status === "Foreground";
+      if (FILTER === "bg") return s.status === "Background";
+      return true;
+    });
     body.innerHTML = `<table><thead><tr>
-      <th style="width:25%">Owning App</th><th style="width:8%" class="num">PID</th><th style="width:7%" class="num">User</th><th style="width:12%">Status</th><th style="width:48%">Service Component</th>
+      <th style="width:26%">Owning App</th><th style="width:8%" class="num">PID</th><th style="width:7%" class="num">User</th><th style="width:12%">Status</th><th style="width:47%">Service Component</th>
     </tr></thead><tbody>${rows.map(s => `
       <tr data-pkg="${esc(s.owner)}" onclick="selectPkg('${esc(s.owner)}')">
         <td>${esc(s.owner)}</td>
         <td class="num mono">${s.pid > 0 ? s.pid : "-"}</td>
         <td class="num mono">u${s.userId}</td>
-        <td class="${s.status === "Foreground" ? "safety-STOPPABLE" : ""}">${s.status}</td>
+        <td><span class="pill ${s.status === "Foreground" ? "sev-CLEAN" : "sev-LOW"}">${s.status}</span></td>
         <td class="mono" style="color:var(--muted)" title="${esc(s.component)}">${esc(s.component)}</td>
       </tr>`).join("")}
     </tbody></table>`;
   }
 }
 
-async function renderDrawer() {
+function renderDrawer() {
   const d = document.getElementById("drawer");
   if (!SELECTED_PKG || !STATE) { d.innerHTML = ""; return; }
   const app = STATE.apps.find(a => a.package === SELECTED_PKG);
   if (!app) {
-    d.innerHTML = `<h3>${esc(SELECTED_PKG)}</h3><div class="view-sub">Not currently running.</div>`;
+    d.innerHTML = `<div class="drawer-head"><h3>${esc(SELECTED_PKG)}</h3><button class="btn" onclick="selectPkg(null)">&times;</button></div><div class="view-sub">Package is not currently running.</div><div class="drawer-sec" id="uninstallBox"></div>`;
     return;
   }
+  const canInstall = STATE.security.installUnknown.includes(app.package);
+  const canOverlay = STATE.security.overlayAllowed.includes(app.package);
   d.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
-      <h3>${esc(app.package)}</h3>
+    <div class="drawer-head">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+        <div class="app-icon" style="width:36px;height:36px;border-radius:10px;font-size:13px;background:${colorFor(app.package)}">${esc(monogram(app.package))}</div>
+        <div style="min-width:0">
+          <h3>${esc(app.package)}</h3>
+          <div class="view-sub">UID ${app.uid} · ${app.kind.replace(/_/g," ")}</div>
+        </div>
+      </div>
       <button class="btn" onclick="selectPkg(null)">&times;</button>
     </div>
-    <div class="view-sub">UID ${app.uid} · ${app.kind} · Installer: ${esc(app.installer || "none/unknown")} (${app.installerStillInstalled ? "installed" : "not installed"})</div>
-    <div class="sec">
+    <div class="drawer-actions">
+      <button class="btn danger" ${app.safety === "PROTECTED" ? "disabled" : ""} onclick="promptEndTask('${esc(app.package)}')">End task</button>
+      <button class="btn primary" onclick="loadUninstallPlan('${esc(app.package)}')">Uninstall plan</button>
+    </div>
+    <div class="drawer-sec">
       <div class="sec-title">Risk Assessment</div>
       <span class="pill sev-${app.riskSeverity}">${app.riskScore}/100 ${app.riskSeverity}</span>
-      ${app.riskReasons.map(r => `<div class="list-item">${esc(r)}</div>`).join("") || "<div class='list-item' style='color:var(--ok)'>No risk signals detected.</div>"}
+      ${app.riskReasons.map(r => `<div class="list-item">${esc(r)}</div>`).join("") || "<div class='list-item' style='color:var(--ok)'>Clean — no risk signals detected.</div>"}
     </div>
-    <div class="sec">
+    <div class="drawer-sec">
+      <div class="sec-title">Identity &amp; Lineage</div>
+      <div class="kv-row"><span>Installer</span><span>${esc(app.installer || "none/unknown")} (${app.installerStillInstalled ? "installed" : "not installed"})</span></div>
+      <div class="kv-row"><span>Installed children</span><span>${app.children.length}</span></div>
+      <div class="kv-row"><span>Safety</span><span class="safety-${app.safety}">${app.safety.replace(/_/g," ")}</span></div>
+      ${canInstall ? `<div class="list-item" style="display:flex;justify-content:space-between;align-items:center"><span style="color:var(--warn)">REQUEST_INSTALL_PACKAGES</span><button class="btn danger" style="padding:2px 8px;font-size:11px" onclick="promptRevokeOp('${esc(app.package)}','REQUEST_INSTALL_PACKAGES')">Revoke</button></div>` : ""}
+      ${canOverlay ? `<div class="list-item" style="display:flex;justify-content:space-between;align-items:center"><span style="color:var(--warn)">SYSTEM_ALERT_WINDOW</span><button class="btn danger" style="padding:2px 8px;font-size:11px" onclick="promptRevokeOp('${esc(app.package)}','SYSTEM_ALERT_WINDOW')">Revoke</button></div>` : ""}
+    </div>
+    <div class="drawer-sec">
       <div class="sec-title">Processes (${app.pids.length})</div>
       ${app.pids.map(p => `<div class="list-item mono">PID ${p.pid} · ${p.cpu.toFixed(1)}% · ${fmtMb(p.ramKb)}<br>${esc(p.name)}${p.traced ? " <span style='color:var(--accent)'>[traced]</span>" : ""}</div>`).join("")}
     </div>
-    <div class="sec">
-      <div class="sec-title">Child Apps Installed (${app.children.length})</div>
-      ${app.children.map(c => `<div class="list-item">${esc(c)}</div>`).join("") || "<div class='list-item' style='color:var(--muted)'>None</div>"}
-    </div>
-    <div class="sec">
+    <div class="drawer-sec">
       <div class="sec-title">Scheduled Jobs (${app.jobCount}, active: ${app.activeJobCount})</div>
       ${app.jobs.slice(0, 8).map(j => `<div class="list-item mono">[${j.active ? "ACTIVE" : "IDLE"}] #${esc(j.id)} ${esc(j.component)}</div>`).join("") || "<div class='list-item' style='color:var(--muted)'>None</div>"}
     </div>
-    <div class="sec" id="uninstallBox"></div>`;
+    <div class="drawer-sec" id="uninstallBox"><div class="sec-title">Uninstall &amp; Remediation</div><div class="card-note">Click <strong>Uninstall plan</strong> to inspect blockers and safe removal commands.</div></div>`;
 }
 
-document.querySelectorAll(".nav-item").forEach(el => el.addEventListener("click", () => {
-  ACTIVE_TAB = el.dataset.tab; render();
-}));
-document.getElementById("searchBox").addEventListener("input", render);
-document.getElementById("btnRefresh").addEventListener("click", loadSnapshot);
+async function promptEndTask(pkg) {
+  const res = await fetch(`/api/stop?pkg=${encodeURIComponent(pkg)}&confirm=false`, { method: "POST" });
+  const data = await res.json();
+  if (!res.ok) { toast("BLOCKED: " + data.reason, true); return; }
+  openModal("Force-stop " + pkg + "?", `Decision: ${data.decision}\n${data.reason}`, "End task", async () => {
+    const exec = await fetch(`/api/stop?pkg=${encodeURIComponent(pkg)}&confirm=true`, { method: "POST" });
+    const out = await exec.json();
+    toast(out.executed ? `Stopped ${pkg}.` : out.reason, !exec.ok);
+    setTimeout(loadSnapshot, 500);
+  });
+}
 
-document.getElementById("btnEndTask").addEventListener("click", async () => {
-  if (!SELECTED_PKG) return;
-  const check = await fetch(`/api/stop?pkg=${encodeURIComponent(SELECTED_PKG)}&confirm=false`, { method: "POST" });
-  const data = await check.json();
-  if (!check.ok) { showBanner(`BLOCKED: ${data.reason}`, true); return; }
-  if (!window.confirm(`Force-stop ${SELECTED_PKG}?\n\nDecision: ${data.decision}\n${data.reason}`)) return;
-  const exec = await fetch(`/api/stop?pkg=${encodeURIComponent(SELECTED_PKG)}&confirm=true`, { method: "POST" });
-  const res = await exec.json();
-  showBanner(res.executed ? `Stopped ${SELECTED_PKG}.` : res.reason, !exec.ok);
-  setTimeout(loadSnapshot, 600);
-});
+async function promptRevokeOp(pkg, op) {
+  openModal(`Revoke ${op}?`, `This sets ${op} to "ignore" for ${pkg}.\nYou can re-enable it anytime in Android Settings.`, "Revoke", async () => {
+    const res = await fetch(`/api/revoke-op?pkg=${encodeURIComponent(pkg)}&op=${encodeURIComponent(op)}&confirm=true`, { method: "POST" });
+    const data = await res.json();
+    toast(data.executed ? `Revoked ${op} on ${pkg}.` : (data.error || "Failed"), !res.ok);
+    setTimeout(loadSnapshot, 500);
+  });
+}
 
-document.getElementById("btnUninstall").addEventListener("click", async () => {
-  if (!SELECTED_PKG) return;
-  const res = await fetch(`/api/uninstall-plan?pkg=${encodeURIComponent(SELECTED_PKG)}`);
+async function loadUninstallPlan(pkg) {
+  const res = await fetch(`/api/uninstall-plan?pkg=${encodeURIComponent(pkg)}`);
   const plan = await res.json();
   const box = document.getElementById("uninstallBox");
   if (!box) return;
+  const cmdBtns = (plan.steps || []).map((s, i) => {
+    const match = s.match(/(adb shell .+)$/);
+    return `<div class="list-item">${i + 1}. ${esc(s)}${match ? `<div class="cmd-box"><span>${esc(match[1])}</span><button class="btn" onclick="copyText('${esc(match[1])}')">Copy</button></div>` : ""}</div>`;
+  }).join("");
+  const uninstallBtn = plan.status !== "BLOCKED"
+    ? `<button class="btn danger" style="margin-top:10px;width:100%" onclick="promptUninstall('${esc(pkg)}','${esc(plan.status)}')">Uninstall ${esc(pkg)}</button>`
+    : "";
   box.innerHTML = `<div class="sec-title">Uninstall Plan (${esc(plan.status)})</div>
     ${(plan.blockers || []).map(b => `<div class="list-item" style="color:var(--warn)">! ${esc(b)}</div>`).join("")}
-    ${(plan.steps || []).map((s, i) => `<div class="list-item mono">${i + 1}. ${esc(s)}</div>`).join("")}`;
+    ${cmdBtns}${uninstallBtn}`;
+}
+
+async function promptUninstall(pkg, status) {
+  openModal(`Uninstall ${pkg}?`, `Status: ${status}\nThis will force-stop and uninstall ${pkg} for user 0.`, "Uninstall", async () => {
+    const res = await fetch(`/api/uninstall?pkg=${encodeURIComponent(pkg)}&confirm=true`, { method: "POST" });
+    const data = await res.json();
+    toast(data.executed ? `Uninstalled ${pkg}.` : (data.reason || data.error || "Blocked"), !res.ok);
+    SELECTED_PKG = null;
+    setTimeout(loadSnapshot, 700);
+  });
+}
+
+document.querySelectorAll(".nav-item").forEach(el => el.addEventListener("click", () => switchTab(el.dataset.tab)));
+document.getElementById("searchBox").addEventListener("input", render);
+document.getElementById("btnRefresh").addEventListener("click", loadSnapshot);
+document.getElementById("btnEndTask").addEventListener("click", () => SELECTED_PKG && promptEndTask(SELECTED_PKG));
+document.getElementById("btnUninstall").addEventListener("click", () => SELECTED_PKG && loadUninstallPlan(SELECTED_PKG));
+document.getElementById("modalCancel").addEventListener("click", closeModal);
+document.getElementById("modalConfirm").addEventListener("click", async () => {
+  const fn = MODAL_ACTION; closeModal(); if (fn) await fn();
+});
+document.getElementById("autoRefresh").addEventListener("change", e => {
+  clearInterval(REFRESH_TIMER);
+  const secs = Number(e.target.value);
+  if (secs > 0) REFRESH_TIMER = setInterval(loadSnapshot, secs * 1000);
+});
+document.getElementById("btnExport").addEventListener("click", () => {
+  if (!STATE) return;
+  const blob = new Blob([JSON.stringify(STATE, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `android-task-manager-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+  a.click();
+  toast("Exported full JSON snapshot.");
 });
 
 loadSnapshot();

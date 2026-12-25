@@ -36,14 +36,17 @@ java -cp out com.ai2th.taskmanager.core.TaskManagerCli --serve
 ```
 
 Tabs mapped 1:1 from desktop Task Manager to Android:
-- **Processes** — grouped apps, CPU%, RAM%, MB, Svc/Job, Risk Score badge, `End task`
-- **Performance** — live CPU snapshot graph, Used / True Free / Cached RAM, ZRAM/Swap, ABI
+- **Processes** — grouped apps with icon tiles, CPU/RAM heatbars, Svc/Job, Risk Score badge, filter chips, `End task`
+- **Performance** — RAM donut ring, RAM composition stacked bar (Used / Cached / Truly free), ZRAM/Swap, Internal Storage, Battery health/temp, Network/Private DNS/VPN status, live CPU sparkline
+- **App history** — real `dumpsys usagestats` foreground vs. background service (FS) time, launch count, flags **STEALTH BG** apps running without user launches
 - **Security Audit** — Accessibility, Notification Listeners, Device Admins, `REQUEST_INSTALL_PACKAGES`, threat score reasons
-- **Startup apps** — `BOOT_COMPLETED` auto-start receivers with priority & origin
-- **Lineage & Dropper** — parent → child install chains & orphaned leftover payloads
+- **Startup apps** — `BOOT_COMPLETED` auto-start receivers with priority & origin filter
+- **Lineage & Dropper** — parent → child install chains, orphaned leftover payloads, and one-click `Revoke` for `REQUEST_INSTALL_PACKAGES` / `SYSTEM_ALERT_WINDOW`
 - **Users** — Android user & work profiles (`pm list users`)
-- **Details** — flat table (`Name`, `PID`, `Status`, `UID`, `CPU`, `Memory`, `Architecture`, `Description/Owner`)
-- **Services** — active foreground & background services traced to owning packages
+- **Details** — flat table (`Name`, `PID`, `Status`, `UID`, `CPU`, `Memory`, `Arch`, `Owner/Origin`)
+- **Services** — active foreground & background services traced to owning packages (with FG/BG filters)
+
+Includes auto-refresh selector, JSON report export, custom in-app confirmation modals, toast feedback, and copyable ADB remediation commands.
 
 ## Build, Test & Run Locally (JDK 17, Zero Dependencies)
 

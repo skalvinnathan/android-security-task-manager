@@ -137,7 +137,9 @@ public final class TaskManagerCli {
             java.nio.file.Path htmlPath = java.nio.file.Path.of("dashboard", "index.html");
             DashboardServer.start(finalPort, htmlPath,
                     () -> captureDashboardData(),
-                    pkg -> runAdb("shell", "am", "force-stop", pkg));
+                    pkg -> runAdb("shell", "am", "force-stop", pkg),
+                    (pkg, op) -> runAdb("shell", "cmd", "appops", "set", pkg, op, "ignore"),
+                    pkg -> runAdb("shell", "pm", "uninstall", "--user", "0", pkg));
             // Keep daemon alive until Ctrl+C.
             Thread.currentThread().join();
             return;
@@ -191,6 +193,11 @@ public final class TaskManagerCli {
         String bootRaw = runAdbBestEffort("shell", "cmd", "package", "query-receivers", "--brief",
                 "-a", "android.intent.action.BOOT_COMPLETED");
         String usersRaw = runAdbBestEffort("shell", "pm", "list", "users");
+        String batteryRaw = runAdbBestEffort("shell", "dumpsys", "battery");
+        String storageRaw = runAdbBestEffort("shell", "df", "-k", "/data");
+        String netRaw = runAdbBestEffort("shell", "dumpsys", "connectivity");
+        String usageRaw = runAdbBestEffort("shell", "dumpsys", "usagestats");
+        String coresRaw = runAdbBestEffort("shell", "nproc");
         String abi = runAdbBestEffort("shell", "getprop", "ro.product.cpu.abi").trim();
         String rel = runAdbBestEffort("shell", "getprop", "ro.build.version.release").trim();
         String model = runAdbBestEffort("shell", "getprop", "ro.product.model").trim();
@@ -207,6 +214,11 @@ public final class TaskManagerCli {
                 state.lineage(),
                 StartupReceiverParser.parseBootReceivers(bootRaw, systemPkgs),
                 StartupReceiverParser.parseUsers(usersRaw),
+                SystemVitalsParser.parseBattery(batteryRaw),
+                SystemVitalsParser.parseStorage(storageRaw),
+                SystemVitalsParser.parseNetwork(netRaw),
+                SystemVitalsParser.parseUsageStats(usageRaw),
+                SystemVitalsParser.parseCpuCores(coresRaw),
                 abi.isEmpty() ? "unknown" : abi,
                 rel.isEmpty() ? "unknown" : rel,
                 model.isEmpty() ? "Android" : model

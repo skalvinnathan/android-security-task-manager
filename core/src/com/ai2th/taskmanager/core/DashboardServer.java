@@ -4,6 +4,10 @@ import com.ai2th.taskmanager.core.InstallerLineage.LineageReport;
 import com.ai2th.taskmanager.core.InstallerLineage.UninstallPlan;
 import com.ai2th.taskmanager.core.StartupReceiverParser.AndroidUserInfo;
 import com.ai2th.taskmanager.core.StartupReceiverParser.StartupReceiverInfo;
+import com.ai2th.taskmanager.core.SystemVitalsParser.AppUsageRecord;
+import com.ai2th.taskmanager.core.SystemVitalsParser.BatteryInfo;
+import com.ai2th.taskmanager.core.SystemVitalsParser.NetworkInfo;
+import com.ai2th.taskmanager.core.SystemVitalsParser.StorageInfo;
 import com.ai2th.taskmanager.core.TaskModels.ActiveServiceInfo;
 import com.ai2th.taskmanager.core.TaskModels.AppTaskSummary;
 import com.ai2th.taskmanager.core.TaskModels.DeviceSecurityPosture;
@@ -27,18 +31,18 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Loopback-only (127.0.0.1) HTTP server powering the Windows-11-style Android
- * Security Task Manager dashboard with live adb telemetry.
- *
- * Security:
- *   - Binds strictly to 127.0.0.1 (never exposed to the LAN).
- *   - Validates every package query parameter with TaskManagerCli.isValidPackageName().
- *   - Stop actions remain dry-run unless explicitly confirmed with confirm=true,
- *     and enforce SafeStopPolicy server-side.
+ * Loopback-only (127.0.0.1) HTTP server powering the modern Windows-11-style
+ * Android Security Task Manager dashboard with live adb telemetry.
  */
 public final class DashboardServer {
+    private static final Set<String> REVOKABLE_OPS = Set.of(
+            "REQUEST_INSTALL_PACKAGES",
+            "SYSTEM_ALERT_WINDOW"
+    );
+
     private DashboardServer() {}
 
     @FunctionalInterface
@@ -51,20 +55,46 @@ public final class DashboardServer {
         void forceStop(String packageName) throws IOException, InterruptedException;
     }
 
+    @FunctionalInterface
+    public interface RevokeOpExecutor {
+        void revokeOp(String packageName, String op) throws IOException, InterruptedException;
+    }
+
+    @FunctionalInterface
+    public interface UninstallExecutor {
+        void uninstall(String packageName) throws IOException, InterruptedException;
+    }
+
     public record DashboardData(
             TaskSnapshot snapshot,
             Map<String, PackageMetadata> packages,
             LineageReport lineage,
             List<StartupReceiverInfo> bootReceivers,
             List<AndroidUserInfo> users,
+            BatteryInfo battery,
+            StorageInfo storage,
+            NetworkInfo network,
+            List<AppUsageRecord> appHistory,
+            int cpuCores,
             String deviceAbi,
             String androidVersion,
             String deviceModel
     ) {}
 
-    public static void start(int port, Path dashboardHtml, StateProvider provider, StopExecutor stopExecutor)
-            throws IOException {
+    public static void start(
+            int port,
+            Path dashboardHtml,
+            StateProvider provider,
+            StopExecutor stopExecutor,
+            RevokeOpExecutor revokeExecutor,
+            UninstallExecutor uninstallExecutor
+    ) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+
+        server.createContext("/favicon.ico", ex -> {
+            ex.sendResponseHeaders(204, -1);
+            ex.close();
+        });
 
         server.createContext("/", ex -> {
             if (!"GET".equals(ex.getRequestMethod())) {
@@ -146,6 +176,66 @@ public final class DashboardServer {
             }
         });
 
+        server.createContext("/api/revoke-op", ex -> {
+            if (!"POST".equals(ex.getRequestMethod())) {
+                sendText(ex, 405, "application/json; charset=utf-8", "{\"error\":\"Use POST\"}");
+                return;
+            }
+            Map<String, String> q = parseQuery(ex.getRequestURI().getRawQuery());
+            String pkg = q.get("pkg");
+            String op = q.get("op");
+            boolean confirm = "true".equalsIgnoreCase(q.get("confirm"));
+            if (!TaskManagerCli.isValidPackageName(pkg) || op == null || !REVOKABLE_OPS.contains(op)) {
+                sendText(ex, 400, "application/json; charset=utf-8",
+                        "{\"error\":\"Invalid package or non-allowlisted AppOp\"}");
+                return;
+            }
+            try {
+                if (confirm) {
+                    revokeExecutor.revokeOp(pkg, op);
+                }
+                sendText(ex, 200, "application/json; charset=utf-8",
+                        "{\"executed\":" + confirm + ",\"op\":\"" + JsonFormatter.escape(op) + "\"}");
+            } catch (Exception e) {
+                sendText(ex, 500, "application/json; charset=utf-8",
+                        "{\"error\":\"" + JsonFormatter.escape(e.getMessage()) + "\"}");
+            }
+        });
+
+        server.createContext("/api/uninstall", ex -> {
+            if (!"POST".equals(ex.getRequestMethod())) {
+                sendText(ex, 405, "application/json; charset=utf-8", "{\"error\":\"Use POST\"}");
+                return;
+            }
+            Map<String, String> q = parseQuery(ex.getRequestURI().getRawQuery());
+            String pkg = q.get("pkg");
+            boolean confirm = "true".equalsIgnoreCase(q.get("confirm"));
+            if (!TaskManagerCli.isValidPackageName(pkg)) {
+                sendText(ex, 400, "application/json; charset=utf-8", "{\"error\":\"Invalid package name\"}");
+                return;
+            }
+            try {
+                DashboardData data = provider.fetch();
+                UninstallPlan plan = InstallerLineage.buildUninstallPlan(
+                        pkg, data.packages(), data.lineage(), data.snapshot().securityPosture());
+                if (plan.status() == InstallerLineage.UninstallStatus.BLOCKED) {
+                    sendText(ex, 403, "application/json; charset=utf-8",
+                            "{\"executed\":false,\"status\":\"BLOCKED\",\"reason\":\""
+                                    + JsonFormatter.escape(String.join("; ", plan.blockers())) + "\"}");
+                    return;
+                }
+                if (confirm) {
+                    stopExecutor.forceStop(pkg);
+                    uninstallExecutor.uninstall(pkg);
+                }
+                sendText(ex, 200, "application/json; charset=utf-8",
+                        "{\"executed\":" + confirm + ",\"status\":\"" + plan.status() + "\"}");
+            } catch (Exception e) {
+                sendText(ex, 500, "application/json; charset=utf-8",
+                        "{\"error\":\"" + JsonFormatter.escape(e.getMessage()) + "\"}");
+            }
+        });
+
         server.setExecutor(null);
         server.start();
         System.out.println("Android Security Task Manager UI running at http://127.0.0.1:" + port + "/");
@@ -157,16 +247,39 @@ public final class DashboardServer {
         MemorySummary m = snap.memorySummary();
         DeviceSecurityPosture p = snap.securityPosture();
         LineageReport lineage = data.lineage();
+        BatteryInfo bat = data.battery();
+        StorageInfo st = data.storage();
+        NetworkInfo net = data.network();
 
-        StringBuilder sb = new StringBuilder(16384);
+        StringBuilder sb = new StringBuilder(24576);
         sb.append("{\n");
         sb.append("  \"device\": {");
         sb.append("\"model\":\"").append(JsonFormatter.escape(data.deviceModel())).append("\",");
         sb.append("\"androidVersion\":\"").append(JsonFormatter.escape(data.androidVersion())).append("\",");
         sb.append("\"abi\":\"").append(JsonFormatter.escape(data.deviceAbi())).append("\",");
+        sb.append("\"cpuCores\":").append(data.cpuCores()).append(",");
         sb.append("\"loadAverage\":\"").append(JsonFormatter.escape(snap.loadAverage())).append("\",");
         sb.append("\"cpuWindow\":\"").append(JsonFormatter.escape(snap.windowDescription())).append("\",");
         sb.append("\"wakefulness\":\"").append(JsonFormatter.escape(p.wakefulness())).append("\"},\n");
+
+        sb.append("  \"battery\": {");
+        sb.append("\"level\":").append(bat != null ? bat.level() : -1).append(",");
+        sb.append("\"temperatureC\":").append(bat != null ? bat.temperatureC() : 0).append(",");
+        sb.append("\"status\":\"").append(JsonFormatter.escape(bat != null ? bat.status() : "Unknown")).append("\",");
+        sb.append("\"health\":\"").append(JsonFormatter.escape(bat != null ? bat.health() : "Unknown")).append("\",");
+        sb.append("\"powerSource\":\"").append(JsonFormatter.escape(bat != null ? bat.powerSource() : "Unknown")).append("\"},\n");
+
+        sb.append("  \"storage\": {");
+        sb.append("\"totalKb\":").append(st != null ? st.totalKb() : 0).append(",");
+        sb.append("\"usedKb\":").append(st != null ? st.usedKb() : 0).append(",");
+        sb.append("\"freeKb\":").append(st != null ? st.freeKb() : 0).append(",");
+        sb.append("\"usedPercent\":").append(st != null ? st.usedPercent() : 0).append("},\n");
+
+        sb.append("  \"network\": {");
+        sb.append("\"activeNetworkId\":\"").append(JsonFormatter.escape(net != null ? net.activeNetworkId() : "none")).append("\",");
+        sb.append("\"privateDnsEnabled\":").append(net != null && net.privateDnsEnabled()).append(",");
+        sb.append("\"privateDnsHost\":\"").append(JsonFormatter.escape(net != null ? net.privateDnsHost() : "")).append("\",");
+        sb.append("\"vpnActive\":").append(net != null && net.vpnActive()).append("},\n");
 
         sb.append("  \"memory\": {");
         sb.append("\"totalRamKb\":").append(m != null ? m.totalRamKb() : 0).append(",");
@@ -188,7 +301,6 @@ public final class DashboardServer {
         sb.append("\"wakeLockCount\":").append(p.wakeLocks().size());
         sb.append("},\n");
 
-        // Non-store install chains
         sb.append("  \"installChains\": [");
         for (int i = 0; i < lineage.nonStoreInstallChains().size(); i++) {
             String inst = lineage.nonStoreInstallChains().get(i);
@@ -200,7 +312,6 @@ public final class DashboardServer {
         }
         sb.append("],\n");
 
-        // Apps (grouped Processes view + Security Audit)
         sb.append("  \"apps\": [\n");
         for (int i = 0; i < snap.apps().size(); i++) {
             AppTaskSummary a = snap.apps().get(i);
@@ -253,7 +364,23 @@ public final class DashboardServer {
         }
         sb.append("\n  ],\n");
 
-        // Flat Services list (Windows 11 Services tab)
+        sb.append("  \"appHistory\": [");
+        int hLimit = Math.min(120, data.appHistory().size());
+        for (int i = 0; i < hLimit; i++) {
+            AppUsageRecord r = data.appHistory().get(i);
+            if (i > 0) sb.append(",");
+            sb.append("{\"package\":\"").append(JsonFormatter.escape(r.packageName())).append("\",");
+            sb.append("\"fgTime\":\"").append(JsonFormatter.escape(r.foregroundTime())).append("\",");
+            sb.append("\"fgSec\":").append(r.foregroundSeconds()).append(",");
+            sb.append("\"fsTime\":\"").append(JsonFormatter.escape(r.foregroundServiceTime())).append("\",");
+            sb.append("\"fsSec\":").append(r.foregroundServiceSeconds()).append(",");
+            sb.append("\"launches\":").append(r.launchCount()).append(",");
+            sb.append("\"lastUsed\":\"").append(JsonFormatter.escape(r.lastTimeUsed())).append("\",");
+            sb.append("\"lastComp\":\"").append(JsonFormatter.escape(r.lastComponentUsed())).append("\",");
+            sb.append("\"stealth\":").append(r.stealthBackground()).append("}");
+        }
+        sb.append("],\n");
+
         sb.append("  \"services\": [");
         boolean firstSvc = true;
         for (AppTaskSummary a : snap.apps()) {
@@ -270,7 +397,6 @@ public final class DashboardServer {
         }
         sb.append("],\n");
 
-        // Startup apps (BOOT_COMPLETED receivers)
         sb.append("  \"startup\": [");
         int sLimit = Math.min(200, data.bootReceivers().size());
         for (int i = 0; i < sLimit; i++) {
@@ -283,7 +409,6 @@ public final class DashboardServer {
         }
         sb.append("],\n");
 
-        // Users tab
         sb.append("  \"users\": [");
         for (int i = 0; i < data.users().size(); i++) {
             AndroidUserInfo u = data.users().get(i);

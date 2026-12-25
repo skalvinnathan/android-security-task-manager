@@ -45,6 +45,7 @@ public final class CoreSelfTest {
         testJsonFormatterEscaping();
         testInstallerLineageDropperAndUninstallRemediation();
         testStartupReceiversAndUsersParsing();
+        testSystemVitalsAndUsageHistoryParsing();
 
         System.out.println("PASS: " + passed + " assertion groups succeeded.");
     }
@@ -628,6 +629,54 @@ public final class CoreSelfTest {
         assertEquals(2, users.size(), "parsed two users");
         assertTrue(users.get(0).running(), "owner user running");
         assertTrue(!users.get(1).running(), "work profile stopped");
+    }
+
+    private static void testSystemVitalsAndUsageHistoryParsing() {
+        var bat = SystemVitalsParser.parseBattery("""
+                  AC powered: true
+                  USB powered: false
+                  status: 2
+                  health: 2
+                  level: 65
+                  temperature: 365
+                """);
+        assertEquals(65, bat.level(), "battery level parsed");
+        assertEquals(36.5, bat.temperatureC(), "battery temp C parsed");
+        assertEquals("Charging", bat.status(), "battery status mapped");
+        assertEquals("Good", bat.health(), "battery health mapped");
+        assertEquals("AC Adapter", bat.powerSource(), "battery source mapped");
+
+        var st = SystemVitalsParser.parseStorage("""
+                Filesystem       1K-blocks     Used Available Use% Mounted on
+                /dev/block/dm-40 112498656 82971276  29308240  74% /data/user/0
+                """);
+        assertEquals(74, st.usedPercent(), "storage percent parsed");
+        assertEquals(29308240L, st.freeKb(), "storage free KB parsed");
+
+        var net = SystemVitalsParser.parseNetwork("""
+                Active default network: 159
+                UsePrivateDns: true PrivateDnsServerName: dns.adguard-dns.com
+                Capabilities: INTERNET&VPN CONNECTED
+                """);
+        assertEquals("159", net.activeNetworkId(), "active net ID parsed");
+        assertTrue(net.privateDnsEnabled(), "private DNS detected");
+        assertEquals("dns.adguard-dns.com", net.privateDnsHost(), "private DNS host parsed");
+        assertTrue(net.vpnActive(), "VPN active detected");
+
+        var noVpn = SystemVitalsParser.parseNetwork("""
+                Active default network: 159
+                NetworkAgentInfo{ ni{MOBILE[LTE] CONNECTED} nc{[ Transports: CELLULAR Capabilities: INTERNET&NOT_VPN&VALIDATED ]} }
+                """);
+        assertTrue(!noVpn.vpnActive(), "NOT_VPN must NOT falsely report VPN active");
+
+        var usage = SystemVitalsParser.parseUsageStats("""
+                  package=com.google.android.youtube totalTimeUsed="3:18:46" lastTimeUsed="2026-12-25 17:37:05" totalTimeVisible="3:21:05" lastTimeVisible="2026-12-25 17:37:06" lastTimeComponentUsed="2026-12-25 17:31:29" totalTimeFS="03:51" lastTimeFS="2026-12-25 17:36:34" appLaunchCount=7
+                  package=com.hidden.svc totalTimeUsed="00:00" lastTimeUsed="1970-01-01 05:30:00" totalTimeVisible="00:00" lastTimeVisible="1970-01-01 05:30:00" lastTimeComponentUsed="2026-12-25 19:00:00" totalTimeFS="12:30" lastTimeFS="2026-12-25 19:05:00" appLaunchCount=0
+                """);
+        assertEquals(2, usage.size(), "parsed two usage records");
+        assertEquals(3 * 3600L + 18 * 60L + 46L, usage.get(0).foregroundSeconds(), "youtube fg duration parsed");
+        assertTrue(!usage.get(0).stealthBackground(), "opened app not marked stealth");
+        assertTrue(usage.get(1).stealthBackground(), "never-opened app with FS time marked stealth");
     }
 
     private static AppTaskSummary findById(TaskSnapshot snap, String id) {
