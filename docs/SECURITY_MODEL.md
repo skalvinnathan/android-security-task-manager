@@ -8,6 +8,8 @@ Give everyday Android users **zero-setup, trustworthy visibility** into active p
 
 | Threat / Abuse Pattern | How This Feature Exposes It | Actionable Control |
 |---|---|---|
+| **Dropper apps & leftover payloads** | Queries `REQUEST_INSTALL_PACKAGES` (`CAN_INSTALL_APPS`), builds full parent→child install lineage (`INSTALLED_OTHER_APPS`), and flags non-system apps whose non-store installer was already removed (`ORPHANED_INSTALLER`). | `--lineage` + compound dropper risk bonus + child-app removal reminder inside `--uninstall`. |
+| **Uninstall-blocking malware** | Detects active `DeviceAdmin`, `AccessibilityService`, `NotificationListener`, and `SYSTEM_ALERT_WINDOW` blockers that prevent or hijack removal. | Ordered remediation playbook (`force-stop` → revoke hooks → deactivate admin → uninstall parent + child payloads). |
 | **Banking trojans / stalkerware** | Flags active `AccessibilityService`, `NotificationListenerService` (OTP interception), and `DeviceAdmin` hooks — weighted heavily when combined with `UNKNOWN_INSTALLER`. | Forensic trace + safe Stop + shortcut to revoke access in Settings. |
 | **Tapjacking / fake overlays** | Flags non-system apps with `SYSTEM_ALERT_WINDOW` (`OVERLAY_ALLOWED`), with compound bonus when paired with unknown installer or background CPU. | Safe Stop + highlight in `--audit` / Security UI. |
 | **Hidden background miners / drainers** | Detects `HIGH_CPU_BACKGROUND`, `HOLDING_WAKELOCK`, `EXCESSIVE_WAKEUP_ALARMS`, and disproportionate `ELEVATED_KERNEL_CPU`. | Compound risk bonus + one-tap Stop. |

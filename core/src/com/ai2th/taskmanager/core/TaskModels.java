@@ -71,7 +71,13 @@ public final class TaskModels {
         /** App schedules excessive background wake-up alarms. */
         EXCESSIVE_WAKEUP_ALARMS,
         /** Non-system app granted sensitive sensor/messaging AppOps (camera/mic/SMS). */
-        SENSITIVE_APPOPS_GRANTED
+        SENSITIVE_APPOPS_GRANTED,
+        /** App is allowed to install other APKs (REQUEST_INSTALL_PACKAGES). */
+        CAN_INSTALL_APPS,
+        /** Non-store app that actually installed one or more other apps (dropper behavior). */
+        INSTALLED_OTHER_APPS,
+        /** Non-system app whose non-store installer is no longer installed (leftover payload). */
+        ORPHANED_INSTALLER
     }
 
     public record MemorySummary(
@@ -133,6 +139,7 @@ public final class TaskModels {
             Set<String> notificationListenerPackages,
             Set<String> deviceAdminPackages,
             Set<String> overlayPackages,
+            Set<String> installUnknownPackages,
             Set<String> cameraAllowedPackages,
             Set<String> micAllowedPackages,
             Set<String> smsAllowedPackages,
@@ -145,6 +152,7 @@ public final class TaskModels {
             notificationListenerPackages = Set.copyOf(notificationListenerPackages);
             deviceAdminPackages = Set.copyOf(deviceAdminPackages);
             overlayPackages = Set.copyOf(overlayPackages);
+            installUnknownPackages = Set.copyOf(installUnknownPackages);
             cameraAllowedPackages = Set.copyOf(cameraAllowedPackages);
             micAllowedPackages = Set.copyOf(micAllowedPackages);
             smsAllowedPackages = Set.copyOf(smsAllowedPackages);
@@ -155,7 +163,7 @@ public final class TaskModels {
 
         public static DeviceSecurityPosture empty() {
             return new DeviceSecurityPosture(
-                    "unknown", Set.of(), Set.of(), Set.of(), Set.of(),
+                    "unknown", Set.of(), Set.of(), Set.of(), Set.of(), Set.of(),
                     Set.of(), Set.of(), Set.of(), List.of(), Map.of(), Map.of());
         }
     }
@@ -237,7 +245,9 @@ public final class TaskModels {
             List<ActiveServiceInfo> activeServices,
             List<ScheduledJobInfo> scheduledJobs,
             List<WakeLockInfo> wakeLocks,
-            AlarmStats alarmStats
+            AlarmStats alarmStats,
+            boolean installerStillInstalled,
+            List<String> installedChildren
     ) {
         public AppTaskSummary {
             riskFlags = Collections.unmodifiableSet(
@@ -246,6 +256,7 @@ public final class TaskModels {
             activeServices = List.copyOf(activeServices);
             scheduledJobs = List.copyOf(scheduledJobs);
             wakeLocks = List.copyOf(wakeLocks);
+            installedChildren = List.copyOf(installedChildren);
         }
 
         public int activeJobCount() {

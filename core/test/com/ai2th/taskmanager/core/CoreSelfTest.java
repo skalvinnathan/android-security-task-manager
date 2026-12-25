@@ -43,6 +43,7 @@ public final class CoreSelfTest {
         testRiskScorerCompoundThreatsAndSystemWeighting();
         testAggregatorScoreSortAndSecurityAttribution();
         testJsonFormatterEscaping();
+        testInstallerLineageDropperAndUninstallRemediation();
 
         System.out.println("PASS: " + passed + " assertion groups succeeded.");
     }
@@ -354,13 +355,13 @@ public final class CoreSelfTest {
         AppTaskSummary sys = new AppTaskSummary("system_server", "system_server", 1000, null,
                 10, 5, 5, 400000, 7.0, 1, true, false, ProcessKind.CORE_SYSTEM,
                 SafetyLevel.PROTECTED, Set.of(), new RiskAssessment(0, RiskSeverity.CLEAN, List.of()),
-                List.of(), List.of(), List.of(), List.of(), null);
+                List.of(), List.of(), List.of(), List.of(), null, false, List.of());
         assertEquals(SafeStopPolicy.Decision.BLOCKED, SafeStopPolicy.evaluate(sys).decision(), "core system blocked");
 
         AppTaskSummary sneakyUid0 = new AppTaskSummary("com.fake.user", "com.fake.user", 0, null,
                 1, 0.5, 0.5, 10000, 0.1, 1, false, false, ProcessKind.USER_APP,
                 SafetyLevel.STOPPABLE, Set.of(), new RiskAssessment(0, RiskSeverity.CLEAN, List.of()),
-                List.of(), List.of(), List.of(), List.of(), null);
+                List.of(), List.of(), List.of(), List.of(), null, false, List.of());
         assertEquals(SafeStopPolicy.Decision.BLOCKED, SafeStopPolicy.evaluate(sneakyUid0).decision(),
                 "UID 0 blocked unconditionally");
 
@@ -368,7 +369,7 @@ public final class CoreSelfTest {
                 "com.android.vending", 1, 0.5, 0.5, 150000, 2.5, 1, true, false,
                 ProcessKind.SYSTEM_APP, SafetyLevel.WARN_BEFORE_STOP, Set.of(),
                 new RiskAssessment(0, RiskSeverity.CLEAN, List.of()),
-                List.of(), List.of(), List.of(), List.of(), null);
+                List.of(), List.of(), List.of(), List.of(), null, false, List.of());
         assertEquals(SafeStopPolicy.Decision.NEEDS_CONFIRMATION, SafeStopPolicy.evaluate(sysApp).decision(),
                 "system app requires confirmation");
 
@@ -376,7 +377,7 @@ public final class CoreSelfTest {
                 "com.android.vending", 8, 4, 4, 200000, 3.5, 1, false, false,
                 ProcessKind.USER_APP, SafetyLevel.STOPPABLE, Set.of(),
                 new RiskAssessment(0, RiskSeverity.CLEAN, List.of()),
-                List.of(), List.of(), List.of(), List.of(), null);
+                List.of(), List.of(), List.of(), List.of(), null, false, List.of());
         assertEquals(SafeStopPolicy.Decision.ALLOWED, SafeStopPolicy.evaluate(userApp).decision(),
                 "background user app allowed");
     }
@@ -471,6 +472,7 @@ public final class CoreSelfTest {
                 Set.of("com.evil.stalker"),
                 Set.of(),
                 Set.of("com.evil.stalker"),
+                Set.of(),
                 Set.of("com.evil.stalker"),
                 Set.of(),
                 Set.of(),
@@ -530,6 +532,74 @@ public final class CoreSelfTest {
                 "gms.unstable resolves to parent package com.google.android.gms");
 
         assertTrue(json.contains("\"apps\": ["), "JSON includes apps array");
+    }
+
+    private static void testInstallerLineageDropperAndUninstallRemediation() {
+        Map<String, PackageMetadata> pkgs = Map.of(
+                "com.dropper.app", new PackageMetadata("com.dropper.app", 10500, null, false),
+                "com.payload.child", new PackageMetadata("com.payload.child", 10501, "com.dropper.app", false),
+                "com.payload.orphan", new PackageMetadata("com.payload.orphan", 10502, "com.removed.dropper", false),
+                "com.android.systemui", new PackageMetadata("com.android.systemui", 10050, null, true)
+        );
+        var lineage = InstallerLineage.analyze(pkgs);
+        assertEquals(List.of("com.payload.child"), lineage.childrenOf("com.dropper.app"),
+                "child payload linked to dropper");
+        assertEquals(List.of("com.payload.orphan"), lineage.orphanedPayloads(),
+                "leftover payload detected after original dropper uninstalled");
+
+        var posture = new DeviceSecurityPosture(
+                "Awake",
+                Set.of("com.dropper.app"),
+                Set.of(),
+                Set.of("com.payload.child"),
+                Set.of(),
+                Set.of("com.dropper.app"),
+                Set.of(),
+                Set.of(),
+                Set.of(),
+                List.of(),
+                Map.of(),
+                Map.of());
+
+        // Dropper with Accessibility + REQUEST_INSTALL_PACKAGES + installed child -> NEEDS_REMEDIATION + child warning
+        var dropperPlan = InstallerLineage.buildUninstallPlan("com.dropper.app", pkgs, lineage, posture);
+        assertEquals(InstallerLineage.UninstallStatus.NEEDS_REMEDIATION, dropperPlan.status(),
+                "dropper needs remediation before uninstall");
+        assertEquals(List.of("com.payload.child"), dropperPlan.childPackages(),
+                "uninstall plan warns about child app");
+        assertTrue(dropperPlan.steps().stream().anyMatch(s -> s.contains("com.payload.child")),
+                "remediation steps remind user to remove child payload");
+
+        // Child protected by Device Admin -> BLOCKED until deactivated
+        var childPlan = InstallerLineage.buildUninstallPlan("com.payload.child", pkgs, lineage, posture);
+        assertEquals(InstallerLineage.UninstallStatus.BLOCKED, childPlan.status(),
+                "active Device Admin blocks uninstall");
+        assertTrue(childPlan.blockers().stream().anyMatch(b -> b.contains("Device Admin")),
+                "blocker explains Device Admin");
+
+        // SystemUI -> BLOCKED
+        var sysUiPlan = InstallerLineage.buildUninstallPlan("com.android.systemui", pkgs, lineage, posture);
+        assertEquals(InstallerLineage.UninstallStatus.BLOCKED, sysUiPlan.status(),
+                "core OS component uninstall blocked");
+
+        // Risk scorer flags dropper combo in TaskAggregator
+        TaskSnapshot snap = TaskAggregator.aggregate("w", "l",
+                new MemorySummary(1000000, 500000, 500000, 100000, 200000, 200000, 0, 0, 0, "normal"),
+                List.of(),
+                List.of(
+                        new RawMemSample(1, "com.dropper.app", 80000, false),
+                        new RawMemSample(2, "com.payload.orphan", 50000, false)
+                ),
+                List.of(), List.of(), posture, pkgs, false, SortMode.SCORE);
+        AppTaskSummary dropper = findById(snap, "com.dropper.app");
+        assertTrue(dropper.riskFlags().contains(RiskFlag.CAN_INSTALL_APPS), "CAN_INSTALL_APPS flagged");
+        assertTrue(dropper.riskFlags().contains(RiskFlag.INSTALLED_OTHER_APPS), "INSTALLED_OTHER_APPS flagged");
+        assertEquals(RiskSeverity.CRITICAL, dropper.riskAssessment().severity(), "dropper scored CRITICAL");
+        assertEquals(List.of("com.payload.child"), dropper.installedChildren(), "dropper shows installed children");
+
+        AppTaskSummary orphan = findById(snap, "com.payload.orphan");
+        assertTrue(orphan.riskFlags().contains(RiskFlag.ORPHANED_INSTALLER), "ORPHANED_INSTALLER flagged");
+        assertTrue(!orphan.installerStillInstalled(), "orphan reports installer is gone");
     }
 
     private static AppTaskSummary findById(TaskSnapshot snap, String id) {

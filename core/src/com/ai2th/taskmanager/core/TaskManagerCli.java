@@ -39,11 +39,13 @@ public final class TaskManagerCli {
         boolean confirmStop = false;
         boolean auditMode = false;
         boolean jsonMode = false;
+        boolean lineageMode = false;
         int watchSeconds = 0;
         int limit = 20;
         SortMode sortMode = SortMode.CPU;
         String tracePkg = null;
         String stopPkg = null;
+        String uninstallPkg = null;
 
         for (String arg : args) {
             if ("--help".equals(arg) || "-h".equals(arg)) {
@@ -57,6 +59,8 @@ public final class TaskManagerCli {
                 auditMode = true;
             } else if ("--json".equals(arg)) {
                 jsonMode = true;
+            } else if ("--lineage".equals(arg)) {
+                lineageMode = true;
             } else if ("--watch".equals(arg)) {
                 watchSeconds = 3;
             } else if (arg.startsWith("--watch=")) {
@@ -101,6 +105,12 @@ public final class TaskManagerCli {
                     System.err.println("ERROR: Invalid package name for --stop: " + stopPkg);
                     System.exit(1);
                 }
+            } else if (arg.startsWith("--uninstall=")) {
+                uninstallPkg = arg.substring("--uninstall=".length()).trim();
+                if (!isValidPackageName(uninstallPkg)) {
+                    System.err.println("ERROR: Invalid package name for --uninstall: " + uninstallPkg);
+                    System.exit(1);
+                }
             } else {
                 System.err.println("ERROR: Unknown argument: " + arg);
                 printUsage();
@@ -113,13 +123,23 @@ public final class TaskManagerCli {
         }
 
         do {
-            TaskSnapshot snapshot = captureSnapshot(includeInternals, sortMode);
+            CapturedState state = captureState(includeInternals, sortMode);
+            TaskSnapshot snapshot = state.snapshot();
             if (jsonMode) {
                 System.out.print(JsonFormatter.toJson(snapshot, limit));
                 return;
             }
+            if (lineageMode) {
+                printLineage(state.packages(), state.lineage(), snapshot.securityPosture());
+                return;
+            }
+            if (uninstallPkg != null) {
+                handleUninstall(uninstallPkg, state.packages(), state.lineage(),
+                        snapshot.securityPosture(), confirmStop);
+                return;
+            }
             if (tracePkg != null) {
-                printTrace(snapshot, tracePkg);
+                printTrace(snapshot, state.packages(), state.lineage(), tracePkg);
                 return;
             }
             if (stopPkg != null) {
@@ -130,7 +150,7 @@ public final class TaskManagerCli {
                 System.out.println("\n--- Refresh (" + java.time.LocalTime.now().withNano(0) + ") ---");
             }
             if (auditMode) {
-                printAudit(snapshot, limit);
+                printAudit(snapshot, state.lineage(), limit);
             } else {
                 printOverview(snapshot, sortMode, limit, includeInternals);
             }
@@ -140,7 +160,13 @@ public final class TaskManagerCli {
         } while (watchSeconds > 0);
     }
 
-    private static TaskSnapshot captureSnapshot(boolean includeInternals, SortMode sortMode)
+    private record CapturedState(
+            TaskSnapshot snapshot,
+            Map<String, PackageMetadata> packages,
+            InstallerLineage.LineageReport lineage
+    ) {}
+
+    private static CapturedState captureState(boolean includeInternals, SortMode sortMode)
             throws IOException, InterruptedException {
         String cpuRaw = runAdb("shell", "dumpsys", "cpuinfo");
         String memRaw = runAdb("shell", "dumpsys", "meminfo");
@@ -154,6 +180,7 @@ public final class TaskManagerCli {
         String notifRaw = runAdbBestEffort("shell", "settings", "get", "secure", "enabled_notification_listeners");
         String adminRaw = runAdbBestEffort("shell", "dumpsys", "device_policy");
         String overlayRaw = runAdbBestEffort("shell", "cmd", "appops", "query-op", "SYSTEM_ALERT_WINDOW", "allow");
+        String installRaw = runAdbBestEffort("shell", "cmd", "appops", "query-op", "REQUEST_INSTALL_PACKAGES", "allow");
         String cameraRaw = runAdbBestEffort("shell", "cmd", "appops", "query-op", "CAMERA", "allow");
         String micRaw = runAdbBestEffort("shell", "cmd", "appops", "query-op", "RECORD_AUDIO", "allow");
         String smsRaw = runAdbBestEffort("shell", "cmd", "appops", "query-op", "READ_SMS", "allow");
@@ -168,6 +195,7 @@ public final class TaskManagerCli {
                 SecurityAuditParser.parseComponentPackages(notifRaw),
                 SecurityAuditParser.parseDeviceAdminPackages(adminRaw),
                 SecurityAuditParser.parsePackageLines(overlayRaw),
+                SecurityAuditParser.parsePackageLines(installRaw),
                 SecurityAuditParser.parsePackageLines(cameraRaw),
                 SecurityAuditParser.parsePackageLines(micRaw),
                 SecurityAuditParser.parsePackageLines(smsRaw),
@@ -183,8 +211,9 @@ public final class TaskManagerCli {
         List<ScheduledJobInfo> scheduledJobs = TelemetryParser.parseScheduledJobs(jobRaw);
         Set<String> systemPackages = TelemetryParser.parseSystemPackageNames(pmSysRaw);
         Map<String, PackageMetadata> packages = TelemetryParser.parsePackages(pmMetaRaw, systemPackages);
+        InstallerLineage.LineageReport lineage = InstallerLineage.analyze(packages);
 
-        return TaskAggregator.aggregate(
+        TaskSnapshot snapshot = TaskAggregator.aggregate(
                 cpuInfo.windowDescription(),
                 cpuInfo.loadAverage(),
                 memSummary,
@@ -197,6 +226,7 @@ public final class TaskManagerCli {
                 includeInternals,
                 sortMode
         );
+        return new CapturedState(snapshot, packages, lineage);
     }
 
     static boolean isValidPackageName(String pkg) {
@@ -210,10 +240,12 @@ public final class TaskManagerCli {
                   --limit=N                        Rows to display (default: 20)
                   --all                            Include kernel threads & native daemons
                   --audit                          Security posture & threat-score audit report
+                  --lineage                        Show apps allowed to install APKs & parent->child install chains
                   --json                           Emit structured JSON snapshot
                   --watch[=seconds]                Continuously monitor every N seconds (default: 3)
-                  --trace=<package>                Forensic trace of processes, services, jobs, wakelocks, alarms
+                  --trace=<package>                Forensic trace of processes, services, jobs, wakelocks, alarms, lineage
                   --stop=<package>                 Dry-run safe stop check (add --confirm to execute)
+                  --uninstall=<package>            Check uninstall blockers & remediation plan (add --confirm to remove)
                   --help                           Show this help message
                 """);
     }
@@ -268,13 +300,17 @@ public final class TaskManagerCli {
         }
     }
 
-    private static void printAudit(TaskSnapshot snapshot, int limit) {
+    private static void printAudit(TaskSnapshot snapshot, InstallerLineage.LineageReport lineage, int limit) {
         DeviceSecurityPosture p = snapshot.securityPosture();
         System.out.println("=== Android Security Posture Audit ===");
         System.out.println("Wakefulness            : " + p.wakefulness());
         System.out.println("Accessibility Services : " + formatSet(p.accessibilityPackages()));
         System.out.println("Notification Listeners : " + formatSet(p.notificationListenerPackages()));
         System.out.println("Device Admins          : " + formatSet(p.deviceAdminPackages()));
+        System.out.println("Can Install APKs       : " + p.installUnknownPackages().size() + " app(s) (see --lineage)");
+        System.out.println("Non-Store Chains       : " + lineage.nonStoreInstallChains().size() + " installer(s)");
+        System.out.println("Orphaned Payloads      : " + (lineage.orphanedPayloads().isEmpty()
+                ? "none" : String.join(", ", lineage.orphanedPayloads())));
         System.out.println("Overlay Allowed Apps   : " + p.overlayPackages().size() + " app(s)");
         System.out.println("Active CPU WakeLocks   : " + p.wakeLocks().size());
         System.out.println();
@@ -304,7 +340,101 @@ public final class TaskManagerCli {
         }
     }
 
-    private static void printTrace(TaskSnapshot snapshot, String packageName) {
+    private static void printLineage(
+            Map<String, PackageMetadata> packages,
+            InstallerLineage.LineageReport lineage,
+            DeviceSecurityPosture posture
+    ) {
+        System.out.println("=== App Installer Lineage & Dropper Detection ===");
+        System.out.println("\nApps Allowed to Install Other APKs (REQUEST_INSTALL_PACKAGES):");
+        if (posture.installUnknownPackages().isEmpty()) {
+            System.out.println("  none");
+        } else {
+            for (String pkg : posture.installUnknownPackages()) {
+                PackageMetadata meta = packages.get(pkg);
+                String origin = meta == null ? "not installed"
+                        : (meta.isSystemApp() ? "system" : "user, installer="
+                                + (meta.installerPackage() != null ? meta.installerPackage() : "none/unknown"));
+                List<String> kids = lineage.childrenOf(pkg);
+                System.out.printf("  - %s (%s)%s%n", pkg, origin,
+                        kids.isEmpty() ? "" : "  -> installed " + kids.size() + " app(s)");
+            }
+        }
+
+        System.out.println("\nOrphaned Payloads (installer was uninstalled / non-store):");
+        if (lineage.orphanedPayloads().isEmpty()) {
+            System.out.println("  none");
+        } else {
+            for (String pkg : lineage.orphanedPayloads()) {
+                PackageMetadata meta = packages.get(pkg);
+                System.out.println("  ! " + pkg + " (original installer: "
+                        + (meta != null ? meta.installerPackage() : "unknown") + ")");
+            }
+        }
+
+        System.out.println("\nNon-Play-Store Install Chains:");
+        if (lineage.nonStoreInstallChains().isEmpty()) {
+            System.out.println("  none");
+        } else {
+            for (String installer : lineage.nonStoreInstallChains()) {
+                List<String> kids = lineage.childrenOf(installer);
+                String status = packages.containsKey(installer) ? "installed" : "UNINSTALLED";
+                System.out.println("  " + installer + " [" + status + "] -> "
+                        + kids.size() + " app(s): " + String.join(", ", kids));
+            }
+        }
+    }
+
+    private static void handleUninstall(
+            String packageName,
+            Map<String, PackageMetadata> packages,
+            InstallerLineage.LineageReport lineage,
+            DeviceSecurityPosture posture,
+            boolean confirm
+    ) throws Exception {
+        InstallerLineage.UninstallPlan plan = InstallerLineage.buildUninstallPlan(
+                packageName, packages, lineage, posture);
+        System.out.println("=== Uninstall & Remediation Plan: " + packageName + " ===");
+        System.out.println("Status   : " + plan.status());
+        System.out.println("Upstream : " + (plan.upstreamInstaller() != null
+                ? plan.upstreamInstaller() + (plan.upstreamStillInstalled() ? " (still installed)" : " (UNINSTALLED)")
+                : "(preinstalled or unknown)"));
+        System.out.println("Children : " + (plan.childPackages().isEmpty()
+                ? "none" : String.join(", ", plan.childPackages())));
+
+        if (!plan.blockers().isEmpty()) {
+            System.out.println("\nBlockers / Warnings:");
+            for (String b : plan.blockers()) {
+                System.out.println("  ! " + b);
+            }
+        }
+        System.out.println("\nRecommended Steps:");
+        for (int i = 0; i < plan.steps().size(); i++) {
+            System.out.println("  " + (i + 1) + ". " + plan.steps().get(i));
+        }
+
+        if (plan.status() == InstallerLineage.UninstallStatus.BLOCKED) {
+            System.out.println("\nABORTED: Cannot uninstall until blocker is resolved.");
+            System.exit(2);
+        }
+        if (!confirm) {
+            System.out.println("\nDRY RUN: Re-run with --confirm to force-stop and uninstall `" + packageName + "` for user 0.");
+            return;
+        }
+        runAdbBestEffort("shell", "am", "force-stop", packageName);
+        runAdb("shell", "pm", "uninstall", "--user", "0", packageName);
+        System.out.println("\nUNINSTALLED: Removed " + packageName + " for user 0.");
+        if (!plan.childPackages().isEmpty()) {
+            System.out.println("REMINDER: Check child apps installed by it: " + String.join(", ", plan.childPackages()));
+        }
+    }
+
+    private static void printTrace(
+            TaskSnapshot snapshot,
+            Map<String, PackageMetadata> packages,
+            InstallerLineage.LineageReport lineage,
+            String packageName
+    ) {
         Optional<AppTaskSummary> opt = TaskAggregator.findByPackage(snapshot, packageName);
         if (opt.isEmpty()) {
             System.out.println("Not currently running (or hidden internal): " + packageName);
@@ -312,9 +442,16 @@ public final class TaskManagerCli {
         }
         AppTaskSummary app = opt.get();
         SafeStopPolicy.StopCheck stop = SafeStopPolicy.evaluate(app);
+        InstallerLineage.UninstallPlan uninstall = InstallerLineage.buildUninstallPlan(
+                packageName, packages, lineage, snapshot.securityPosture());
         System.out.println("=== Forensic Application Trace: " + app.displayName() + " ===");
         System.out.println("UID / Kind   : " + app.uid() + " / " + app.kind() + (app.isSystemApp() ? " (system)" : " (user)"));
-        System.out.println("Installer    : " + (app.installerPackage() != null ? app.installerPackage() : "(none/unknown)"));
+        System.out.println("Installer    : " + (app.installerPackage() != null
+                ? app.installerPackage() + (app.installerStillInstalled() ? " (installed)" : " (UNINSTALLED)")
+                : "(none/unknown)"));
+        System.out.println("Installed By : " + (app.installedChildren().isEmpty()
+                ? "installed 0 other apps"
+                : "installed " + app.installedChildren().size() + " app(s): " + String.join(", ", app.installedChildren())));
         System.out.printf("Totals       : %.1f%% CPU (user %.1f%%, kernel %.1f%%) | %.1f MB RAM (%.1f%% of total)%n",
                 app.totalCpuPercent(), app.totalCpuUserPercent(), app.totalCpuKernelPercent(),
                 app.totalRssKb() / 1024.0, app.ramPercent());
@@ -323,6 +460,8 @@ public final class TaskManagerCli {
             System.out.println("               " + reason);
         }
         System.out.println("Stop Policy  : " + stop.decision() + " — " + stop.reason());
+        System.out.println("Uninstall    : " + uninstall.status()
+                + (uninstall.blockers().isEmpty() ? "" : " (" + uninstall.blockers().size() + " blocker/warning(s); run --uninstall=" + packageName + ")"));
 
         System.out.println("\nProcesses (" + app.processes().size() + "):");
         for (ProcessEntry p : app.processes()) {

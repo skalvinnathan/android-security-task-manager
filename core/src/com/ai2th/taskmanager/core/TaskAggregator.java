@@ -86,6 +86,8 @@ public final class TaskAggregator {
             SortMode sortMode
     ) {
         DeviceSecurityPosture safePosture = posture != null ? posture : DeviceSecurityPosture.empty();
+        InstallerLineage.LineageReport lineage = InstallerLineage.analyze(packages);
+        var orphanedSet = InstallerLineage.findOrphanedSet(lineage);
 
         Map<Integer, RawMemSample> memByPid = new HashMap<>();
         for (RawMemSample s : memSamples) {
@@ -233,6 +235,16 @@ public final class TaskAggregator {
                 if (safePosture.overlayPackages().contains(appId)) {
                     appRisks.add(RiskFlag.OVERLAY_ALLOWED);
                 }
+                if (safePosture.installUnknownPackages().contains(appId)) {
+                    appRisks.add(RiskFlag.CAN_INSTALL_APPS);
+                }
+                List<String> installedChildren = lineage.childrenOf(appId);
+                if (!SafetyClassifier.isTrustedInstaller(appId) && !installedChildren.isEmpty()) {
+                    appRisks.add(RiskFlag.INSTALLED_OTHER_APPS);
+                }
+                if (orphanedSet.contains(appId)) {
+                    appRisks.add(RiskFlag.ORPHANED_INSTALLER);
+                }
                 if (!appWakeLocks.isEmpty()) {
                     appRisks.add(RiskFlag.HOLDING_WAKELOCK);
                 }
@@ -247,6 +259,9 @@ public final class TaskAggregator {
                     appRisks.add(RiskFlag.SENSITIVE_APPOPS_GRANTED);
                 }
             }
+
+            List<String> childPkgs = lineage.childrenOf(appId);
+            boolean installerInstalled = InstallerLineage.isInstallerStillInstalled(ownerMeta, packages);
 
             RiskAssessment assessment = RiskScorer.score(appKind, anySystem, appRisks);
             double ramPct = totalRamKb > 0 ? round1((totalRssKb * 100.0) / totalRamKb) : 0.0;
@@ -272,7 +287,9 @@ public final class TaskAggregator {
                     appServices,
                     appJobs,
                     appWakeLocks,
-                    alarmStats
+                    alarmStats,
+                    installerInstalled,
+                    childPkgs
             ));
         }
 

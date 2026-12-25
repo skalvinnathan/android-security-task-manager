@@ -93,6 +93,11 @@ public final class SafetyClassifier {
 
     private SafetyClassifier() {}
 
+    /** Returns true if installerPackage is in the trusted store allowlist. */
+    public static boolean isTrustedInstaller(String installerPackage) {
+        return installerPackage != null && KNOWN_TRUSTED_INSTALLERS.contains(installerPackage);
+    }
+
     /** Extracts base Android package name from a process name (strips ':subprocess'). */
     public static String extractBasePackage(String processName) {
         if (processName == null || processName.isBlank()) {

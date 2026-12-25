@@ -43,6 +43,7 @@ public final class JsonFormatter {
         appendRawField(sb, 2, "notificationListenerCount", Integer.toString(p.notificationListenerPackages().size()), true);
         appendRawField(sb, 2, "deviceAdminCount", Integer.toString(p.deviceAdminPackages().size()), true);
         appendRawField(sb, 2, "overlayAllowedCount", Integer.toString(p.overlayPackages().size()), true);
+        appendRawField(sb, 2, "installUnknownAllowedCount", Integer.toString(p.installUnknownPackages().size()), true);
         appendRawField(sb, 2, "activeWakeLockCount", Integer.toString(p.wakeLocks().size()), false);
         sb.append("  },\n");
 
@@ -64,6 +65,8 @@ public final class JsonFormatter {
             appendRawField(sb, 3, "scheduledJobs", Integer.toString(app.scheduledJobs().size()), true);
             appendRawField(sb, 3, "activeJobs", Integer.toString(app.activeJobCount()), true);
             appendRawField(sb, 3, "wakeLocks", Integer.toString(app.wakeLocks().size()), true);
+            appendRawField(sb, 3, "installedChildCount", Integer.toString(app.installedChildren().size()), true);
+            appendRawField(sb, 3, "installerStillInstalled", Boolean.toString(app.installerStillInstalled()), true);
             appendRawField(sb, 3, "riskScore", Integer.toString(app.riskAssessment().score()), true);
             appendField(sb, 3, "riskSeverity", app.riskAssessment().severity().name(), true);
             appendStringArray(sb, 3, "riskFlags",

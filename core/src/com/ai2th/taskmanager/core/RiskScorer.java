@@ -70,6 +70,20 @@ public final class RiskScorer {
             score += 8;
             reasons.add("+8 sensitive AppOps granted (camera/mic/SMS)");
         }
+        if (flags.contains(RiskFlag.CAN_INSTALL_APPS)) {
+            int pts = isSystemApp ? 2 : 12;
+            score += pts;
+            reasons.add("+" + pts + " allowed to install other APKs (REQUEST_INSTALL_PACKAGES)");
+        }
+        if (flags.contains(RiskFlag.INSTALLED_OTHER_APPS)) {
+            int pts = isSystemApp ? 4 : 20;
+            score += pts;
+            reasons.add("+" + pts + " non-store app installed other package(s) on this device");
+        }
+        if (flags.contains(RiskFlag.ORPHANED_INSTALLER)) {
+            score += 18;
+            reasons.add("+18 installer package is no longer installed (possible leftover payload)");
+        }
         if (flags.contains(RiskFlag.MANY_BACKGROUND_JOBS)) {
             int pts = isSystemApp ? 3 : 8;
             score += pts;
@@ -100,6 +114,14 @@ public final class RiskScorer {
                 || flags.contains(RiskFlag.HIGH_CPU_BACKGROUND))) {
             score += 10;
             reasons.add("+10 COMBO: overlay permission on unknown or background-active app");
+        }
+        if (!isSystemApp && flags.contains(RiskFlag.CAN_INSTALL_APPS)
+                && (flags.contains(RiskFlag.UNKNOWN_INSTALLER)
+                || flags.contains(RiskFlag.INSTALLED_OTHER_APPS)
+                || flags.contains(RiskFlag.ACCESSIBILITY_SERVICE_ACTIVE)
+                || flags.contains(RiskFlag.DEVICE_ADMIN_ACTIVE))) {
+            score += 20;
+            reasons.add("+20 COMBO: dropper pattern (can install APKs + unknown/hook/installed child app)");
         }
 
         int capped = Math.min(100, score);

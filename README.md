@@ -23,8 +23,10 @@ Third-party Play Store apps cannot deliver this because Android restricts `/proc
 2. **Hidden-Job Forensic Tracer (`--trace=<pkg>`)** — Links subprocesses, **sandboxed WebView helpers**, active services (with `userId`), `JobScheduler` jobs (active vs. idle, **emails redacted**), held WakeLocks, and alarm wakeups back to the owning app.
 3. **Security Posture Audit (`--audit`)** — Surfaces active Accessibility Services, Notification Listeners, Device Admins, Overlay-allowed apps, WakeLocks, and excessive wakeup alarms.
 4. **Explainable Threat/Risk Score (0–100)** — Scores apps with explicit reasons and compound bonuses for real malware patterns (e.g., unknown installer + Accessibility/Notification Listener/Device Admin, background CPU + WakeLock/wakeup alarms, overlay + unknown/background).
-5. **Authoritative Safe Stop (`--stop=<pkg>`)** — Dry-run by default; requires `--confirm` to execute; enforces UID `0` / UID `1000` and core OS/Mainline deny-list plus package-name injection validation.
-6. **Live Monitor (`--watch[=N]`) & JSON Export (`--json`)** — Continuous monitoring and RFC 8259 structured output for dashboards/CI/ROM integration.
+5. **Installer Lineage & Dropper Chain Detection (`--lineage`)** — Maps every app allowed to install other APKs (`REQUEST_INSTALL_PACKAGES`), tracks **parent → child install chains**, and flags **orphaned payloads** whose original non-store installer was already uninstalled.
+6. **Guided Safe Uninstall & Blocker Remediation (`--uninstall=<pkg>`)** — Detects every blocker stopping removal (`Device Admin`, `Accessibility`, `Notification Listener`, `Overlay`, `REQUEST_INSTALL_PACKAGES`, system apps), warns about **child apps installed by it**, prints ordered remediation steps, and supports safe dry-run/confirm uninstall (`--confirm`).
+7. **Authoritative Safe Stop (`--stop=<pkg>`)** — Dry-run by default; requires `--confirm` to execute; enforces UID `0` / UID `1000` and core OS/Mainline deny-list plus package-name injection validation.
+8. **Live Monitor (`--watch[=N]`) & JSON Export (`--json`)** — Continuous monitoring and RFC 8259 structured output for dashboards/CI/ROM integration.
 
 ## Build, Test & Run Locally (JDK 17, Zero Dependencies)
 
@@ -39,6 +41,12 @@ java -cp out com.ai2th.taskmanager.core.CoreSelfTest
 
 # Security Posture Audit (ranked by threat score 0-100)
 java -cp out com.ai2th.taskmanager.core.TaskManagerCli --audit --limit=15
+
+# Installer Lineage & Dropper Chains (who can install APKs + parent -> child + orphans)
+java -cp out com.ai2th.taskmanager.core.TaskManagerCli --lineage
+
+# Check Uninstall Blockers & Remediation Steps (dry-run by default; add --confirm to remove)
+java -cp out com.ai2th.taskmanager.core.TaskManagerCli --uninstall=com.whatsapp
 
 # Windows/Mac RAM Overview
 java -cp out com.ai2th.taskmanager.core.TaskManagerCli --sort=ram --limit=15
