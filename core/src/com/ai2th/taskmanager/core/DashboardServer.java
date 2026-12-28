@@ -114,6 +114,14 @@ public final class DashboardServer {
             }
         });
 
+        server.createContext("/api/demo", ex -> {
+            if (!"GET".equals(ex.getRequestMethod())) {
+                sendText(ex, 405, "application/json; charset=utf-8", "{\"error\":\"Method Not Allowed\"}");
+                return;
+            }
+            sendText(ex, 200, "application/json; charset=utf-8", buildDashboardJson(DemoSnapshot.create()));
+        });
+
         server.createContext("/api/snapshot", ex -> {
             try {
                 DashboardData data = provider.fetch();

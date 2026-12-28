@@ -34,6 +34,9 @@ Third-party Play Store apps cannot deliver this because Android restricts `/proc
 ```powershell
 # Launch interactive dark-mode Task Manager dashboard bound strictly to 127.0.0.1:8765
 java -cp out com.ai2th.taskmanager.core.TaskManagerCli --serve
+
+# No Android phone handy? Explore all 9 tabs with realistic synthetic threat data:
+java -cp out com.ai2th.taskmanager.core.TaskManagerCli --demo --serve
 ```
 
 Tabs mapped 1:1 from desktop Task Manager to Android:

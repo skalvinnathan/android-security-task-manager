@@ -250,8 +250,8 @@ public final class TaskManagerService extends SystemService {
                     }
                 }
 
-                Map<String, Set<String>> lineage = buildInstallerLineage(effectiveUser);
-                Set<String> children = lineage.getOrDefault(packageName, Set.of());
+                InstalledPackageIndex pkgIndex = buildInstalledPackageIndex(effectiveUser);
+                Set<String> children = pkgIndex.childrenByInstaller().getOrDefault(packageName, Set.of());
                 if (!children.isEmpty()) {
                     lines.add("installedChildren=" + String.join(",", children));
                 }
@@ -313,8 +313,9 @@ public final class TaskManagerService extends SystemService {
         final Set<String> notifPkgs = readEnabledComponentPackages(
                 Settings.Secure.ENABLED_NOTIFICATION_LISTENERS, settingsUser);
         final Set<String> adminPkgs = readActiveDeviceAdmins();
-        final Map<String, Set<String>> lineage = buildInstallerLineage(settingsUser);
-        final Set<String> installedPkgs = getInstalledPackageSet(settingsUser);
+        final InstalledPackageIndex pkgIndex = buildInstalledPackageIndex(settingsUser);
+        final Map<String, Set<String>> lineage = pkgIndex.childrenByInstaller();
+        final Set<String> installedPkgs = pkgIndex.installedPackages();
 
         final Map<String, Integer> serviceCountByPkg = new HashMap<>();
         List<RunningServiceInfo> services = mActivityManager.getRunningServices(MAX_RUNNING_SERVICES);
@@ -356,7 +357,7 @@ public final class TaskManagerService extends SystemService {
 
             CpuSlice cpu = cpuByPid.getOrDefault(proc.pid, new CpuSlice(0f, 0f, 0f));
             long ramKb = memInfos[i] != null ? memInfos[i].getTotalPss() : 0L;
-            String installer = resolveInstallerPackage(pkg);
+            String installer = pkgIndex.installerByPackage().getOrDefault(pkg, resolveInstallerPackage(pkg));
             boolean installerInstalled = installer != null && installedPkgs.contains(installer);
             int childCount = lineage.getOrDefault(pkg, Set.of()).size();
             boolean isSystem = isSystemPackage(pkg, procUser);
@@ -477,28 +478,28 @@ public final class TaskManagerService extends SystemService {
         }
     }
 
-    private Set<String> getInstalledPackageSet(int userId) {
-        Set<String> set = new HashSet<>();
+    private record InstalledPackageIndex(
+            Set<String> installedPackages,
+            Map<String, String> installerByPackage,
+            Map<String, Set<String>> childrenByInstaller
+    ) {}
+
+    private InstalledPackageIndex buildInstalledPackageIndex(int userId) {
+        Set<String> installedSet = new HashSet<>();
+        Map<String, String> installerMap = new HashMap<>();
+        Map<String, Set<String>> children = new HashMap<>();
         List<PackageInfo> installed = mPackageManager.getInstalledPackagesAsUser(0, userId);
         if (installed != null) {
             for (PackageInfo pi : installed) {
-                set.add(pi.packageName);
+                installedSet.add(pi.packageName);
+                String installer = resolveInstallerPackage(pi.packageName);
+                if (installer != null && !installer.isBlank()) {
+                    installerMap.put(pi.packageName, installer);
+                    children.computeIfAbsent(installer, ignored -> new TreeSet<>()).add(pi.packageName);
+                }
             }
         }
-        return set;
-    }
-
-    private Map<String, Set<String>> buildInstallerLineage(int userId) {
-        Map<String, Set<String>> children = new HashMap<>();
-        List<PackageInfo> installed = mPackageManager.getInstalledPackagesAsUser(0, userId);
-        if (installed == null) return children;
-        for (PackageInfo pi : installed) {
-            String installer = resolveInstallerPackage(pi.packageName);
-            if (installer != null && !installer.isBlank()) {
-                children.computeIfAbsent(installer, ignored -> new TreeSet<>()).add(pi.packageName);
-            }
-        }
-        return children;
+        return new InstalledPackageIndex(installedSet, installerMap, children);
     }
 
     @VisibleForTesting

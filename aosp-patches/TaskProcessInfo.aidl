@@ -27,6 +27,9 @@ parcelable TaskProcessInfo {
     long ramKb;
     /** Share of total device RAM (0.0 - 100.0). */
     float ramPercent;
+    /** Cumulative received / transmitted network bytes for this UID over the query window. */
+    long netRxBytes;
+    long netTxBytes;
 
     /** Number of active background/foreground services owned by this package. */
     int activeServiceCount;

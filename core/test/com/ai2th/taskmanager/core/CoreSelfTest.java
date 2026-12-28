@@ -46,6 +46,7 @@ public final class CoreSelfTest {
         testInstallerLineageDropperAndUninstallRemediation();
         testStartupReceiversAndUsersParsing();
         testSystemVitalsAndUsageHistoryParsing();
+        testNetworkUsageAndDemoSnapshot();
 
         System.out.println("PASS: " + passed + " assertion groups succeeded.");
     }
@@ -683,6 +684,34 @@ public final class CoreSelfTest {
         assertEquals(3 * 3600L + 18 * 60L + 46L, usage.get(0).foregroundSeconds(), "youtube fg duration parsed");
         assertTrue(!usage.get(0).stealthBackground(), "opened app not marked stealth");
         assertTrue(usage.get(1).stealthBackground(), "never-opened app with FS time marked stealth");
+    }
+
+    private static void testNetworkUsageAndDemoSnapshot() {
+        String netRaw = """
+                  ident=[{type=1}] uid=10481 set=DEFAULT tag=0x0
+                    st=1735000000 rb=2048 rp=10 tb=4096 tp=20 op=0
+                  ident=[{type=1}] uid=10481 set=FOREGROUND tag=0x0
+                    st=1735000000 rb=1024 rp=5 tb=512 tp=3 op=0
+                  ident=[{type=1}] uid=10481 set=DEFAULT tag=0x123
+                    st=1735000000 rb=999999 rp=1 tb=999999 tp=1 op=0
+                """;
+        var netMap = NetworkUsageParser.parseNetstatsDetail(netRaw);
+        assertEquals(1, netMap.size(), "one uid parsed from netstats detail");
+        var u = netMap.get(10481);
+        assertEquals(3072L, u.rxBytes(), "rx sums tag=0x0 across sets only");
+        assertEquals(4608L, u.txBytes(), "tx sums tag=0x0 across sets only");
+        assertEquals(6144L, u.bgTotalBytes(), "background total tracks DEFAULT set only");
+        assertEquals("2.0 KB", NetworkUsageParser.formatBytes(2048), "byte formatter KB");
+
+        var demo = DemoSnapshot.create();
+        assertTrue(demo.snapshot().apps().size() >= 8, "demo includes diverse apps");
+        assertEquals(RiskSeverity.CRITICAL,
+                TaskAggregator.findByPackage(demo.snapshot(), "com.example.flashdrop").orElseThrow().riskAssessment().severity(),
+                "demo dropper scores CRITICAL");
+        assertEquals(List.of("com.example.orphanagent"), demo.lineage().orphanedPayloads(),
+                "demo highlights orphaned payload");
+        String demoJson = DashboardServer.buildDashboardJson(demo);
+        assertTrue(demoJson.contains("com.example.cryptominer"), "demo JSON includes miner");
     }
 
     private static AppTaskSummary findById(TaskSnapshot snap, String id) {

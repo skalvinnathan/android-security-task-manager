@@ -40,6 +40,7 @@ public final class TaskManagerCli {
         boolean auditMode = false;
         boolean jsonMode = false;
         boolean lineageMode = false;
+        boolean demoMode = false;
         int servePort = 0;
         int watchSeconds = 0;
         int limit = 20;
@@ -62,6 +63,8 @@ public final class TaskManagerCli {
                 jsonMode = true;
             } else if ("--lineage".equals(arg)) {
                 lineageMode = true;
+            } else if ("--demo".equals(arg)) {
+                demoMode = true;
             } else if ("--serve".equals(arg)) {
                 servePort = 8765;
             } else if (arg.startsWith("--serve=")) {
@@ -134,14 +137,40 @@ public final class TaskManagerCli {
 
         if (servePort > 0) {
             final int finalPort = servePort;
+            final boolean isDemo = demoMode;
             java.nio.file.Path htmlPath = java.nio.file.Path.of("dashboard", "index.html");
             DashboardServer.start(finalPort, htmlPath,
-                    () -> captureDashboardData(),
-                    pkg -> runAdb("shell", "am", "force-stop", pkg),
-                    (pkg, op) -> runAdb("shell", "cmd", "appops", "set", pkg, op, "ignore"),
-                    pkg -> runAdb("shell", "pm", "uninstall", "--user", "0", pkg));
+                    () -> isDemo ? DemoSnapshot.create() : captureDashboardData(),
+                    pkg -> {
+                        if (!isDemo) runAdb("shell", "am", "force-stop", pkg);
+                    },
+                    (pkg, op) -> {
+                        if (!isDemo) runAdb("shell", "cmd", "appops", "set", pkg, op, "ignore");
+                    },
+                    pkg -> {
+                        if (!isDemo) runAdb("shell", "pm", "uninstall", "--user", "0", pkg);
+                    });
             // Keep daemon alive until Ctrl+C.
             Thread.currentThread().join();
+            return;
+        }
+
+        if (demoMode) {
+            var demo = DemoSnapshot.create();
+            if (jsonMode) {
+                System.out.print(JsonFormatter.toJson(demo.snapshot(), limit));
+            } else if (auditMode) {
+                printAudit(demo.snapshot(), demo.lineage(), limit);
+            } else if (lineageMode) {
+                printLineage(demo.packages(), demo.lineage(), demo.snapshot().securityPosture());
+            } else if (tracePkg != null) {
+                printTrace(demo.snapshot(), demo.packages(), demo.lineage(), tracePkg);
+            } else if (uninstallPkg != null) {
+                handleUninstall(uninstallPkg, demo.packages(), demo.lineage(),
+                        demo.snapshot().securityPosture(), false);
+            } else {
+                printOverview(demo.snapshot(), sortMode, limit, includeInternals);
+            }
             return;
         }
 
@@ -312,6 +341,7 @@ public final class TaskManagerCli {
                   --stop=<package>                 Dry-run safe stop check (add --confirm to execute)
                   --uninstall=<package>            Check uninstall blockers & remediation plan (add --confirm to remove)
                   --serve[=port]                   Launch Windows-11-style web UI on 127.0.0.1 (default: 8765)
+                  --demo                           Use zero-PII synthetic threat data (no phone required)
                   --help                           Show this help message
                 """);
     }
