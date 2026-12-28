@@ -9,10 +9,13 @@ package android.app.taskmanager;
 parcelable TaskProcessInfo {
     int pid;
     int uid;
+    int userId;
     String processName;
     /** Owning package after tracing subprocesses and sandboxed helpers (e.g., WebView). */
     String packageName;
     String installerPackage;
+    boolean installerStillInstalled;
+    int installedChildCount;
 
     /** Cumulative CPU% over the most recent ProcessCpuTracker sampling window. */
     float cpuPercent;
@@ -20,7 +23,7 @@ parcelable TaskProcessInfo {
     float cpuUserPercent;
     /** Kernel-space CPU% component. */
     float cpuKernelPercent;
-    /** Total Resident Set Size in KiB (or PSS when sampled with higher detail). */
+    /** Total Proportional Set Size (PSS) in KiB. */
     long ramKb;
     /** Share of total device RAM (0.0 - 100.0). */
     float ramPercent;
@@ -38,8 +41,10 @@ parcelable TaskProcessInfo {
     boolean isForeground;
     /** Process kind: KERNEL, NATIVE_DAEMON, CORE_SYSTEM, SYSTEM_APP, USER_APP. */
     int processKind;
-    /** Safety level: PROTECTED, WARN_BEFORE_STOP, STOPPABLE. */
+    /** Safety level: PROTECTED (0), WARN_BEFORE_STOP (1), STOPPABLE (2). */
     int safetyLevel;
-    /** Bitmask of security/performance risk flags. */
+    /** Bitmask of security/performance risk flags (mirrors TaskManagerService.RISK_FLAG_*). */
     int riskFlags;
+    /** Explainable weighted score (0 - 100). */
+    int riskScore;
 }

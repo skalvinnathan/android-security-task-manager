@@ -14,7 +14,8 @@ Third-party Play Store apps cannot deliver this because Android restricts `/proc
 |---|---|---|
 | `docs/AOSP_TASK_MANAGER_RFC.md` | Ready for review | Upstream-aligned RFC, existing AOSP gaps, CL split plan, real-device findings |
 | `docs/SECURITY_MODEL.md` | Ready for review | Formal threat model, non-goals, privacy guarantees, attack surface, battery budget |
-| `aosp-patches/` | **DRAFT (uncompiled)** | `TaskManagerService.java`, `ITaskManagerService.aidl`, `TaskProcessInfo.aidl`, `task_manager.aconfig`, `Android.bp`, `AndroidManifest-snippet.xml` |
+| `docs/UPSTREAM_PROPOSAL.md` | Ready to paste | Issue Tracker / GrapheneOS / crDroid RFC templates and Gerrit CL split checklist |
+| `aosp-patches/` | **DRAFT (uncompiled)** | `TaskManagerService.java`, `TaskManagerServiceTest.java`, `ITaskManagerService.aidl`, `TaskProcessInfo.aidl`, `task_manager.aconfig`, `Android.bp`, `AndroidManifest-snippet.xml` |
 | `core/` | **Compiled & tested (`-Xlint:all -Werror`)** | Pure Java 17 engine (zero external deps): telemetry parsers, security auditor, explainable 0–100 risk scorer, JSON exporter, safe-stop policy, and live `adb` CLI |
 
 ## Production Features

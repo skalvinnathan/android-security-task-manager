@@ -4,21 +4,13 @@
 //
 // NOTE: Must be compiled with Soong (`m services`) and verified with `atest`
 //       and Cuttlefish on a Linux AOSP checkout before uploading to Gerrit.
-//
-// Design highlights:
-//   - Zero continuous background polling: samples ProcessCpuTracker strictly on demand.
-//   - Uses RunningAppProcessInfo.pkgList + UID (fixes Mainline/custom process names
-//     such as com.android.networkstack.process and com.miui.securitycenter.remote).
-//   - Reuses ActivityManager.stopAppForUser(packageName, userId), matching SystemUI's
-//     FgsManagerController.kt.
-//   - Enforces android.permission.MONITOR_TASKS (signature|privileged) on reads
-//     and FORCE_STOP_PACKAGES + UID 0/1000 + core deny-list on stops.
 package com.android.server.taskmanager;
 
 import android.Manifest;
 import android.annotation.NonNull;
 import android.app.ActivityManager;
 import android.app.ActivityManager.RunningAppProcessInfo;
+import android.app.ActivityManager.RunningServiceInfo;
 import android.app.ActivityManagerInternal;
 import android.app.AppOpsManager;
 import android.app.admin.DevicePolicyManager;
@@ -28,6 +20,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.InstallSourceInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.Debug;
@@ -38,6 +31,7 @@ import android.provider.Settings;
 import android.util.Slog;
 
 import com.android.internal.annotations.GuardedBy;
+import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.os.ProcessCpuTracker;
 import com.android.internal.util.DumpUtils;
 import com.android.server.LocalServices;
@@ -53,6 +47,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Privileged system service backing Android's native Security Task Manager.
@@ -61,8 +56,47 @@ import java.util.Set;
  */
 public final class TaskManagerService extends SystemService {
     private static final String TAG = "TaskManagerService";
-    private static final String PERMISSION_MONITOR_TASKS = "android.permission.MONITOR_TASKS";
+    static final String PERMISSION_MONITOR_TASKS = "android.permission.MONITOR_TASKS";
     private static final long MIN_SAMPLE_INTERVAL_MS = 1_500L;
+    private static final int MAX_RUNNING_SERVICES = 200;
+
+    // Safety levels (mirrors core TaskModels.SafetyLevel)
+    public static final int SAFETY_PROTECTED = 0;
+    public static final int SAFETY_WARN_BEFORE_STOP = 1;
+    public static final int SAFETY_STOPPABLE = 2;
+
+    // Process kinds (mirrors core TaskModels.ProcessKind)
+    public static final int KIND_KERNEL = 0;
+    public static final int KIND_NATIVE_DAEMON = 1;
+    public static final int KIND_CORE_SYSTEM = 2;
+    public static final int KIND_SYSTEM_APP = 3;
+    public static final int KIND_USER_APP = 4;
+
+    // Risk flag bitmask (mirrors core TaskModels.RiskFlag)
+    public static final int RISK_HIGH_CPU_BACKGROUND = 1 << 0;
+    public static final int RISK_HIGH_RAM = 1 << 1;
+    public static final int RISK_UNKNOWN_INSTALLER = 1 << 2;
+    public static final int RISK_ELEVATED_KERNEL_CPU = 1 << 3;
+    public static final int RISK_MANY_BACKGROUND_JOBS = 1 << 4;
+    public static final int RISK_ACCESSIBILITY_ACTIVE = 1 << 5;
+    public static final int RISK_NOTIFICATION_LISTENER_ACTIVE = 1 << 6;
+    public static final int RISK_DEVICE_ADMIN_ACTIVE = 1 << 7;
+    public static final int RISK_OVERLAY_ALLOWED = 1 << 8;
+    public static final int RISK_SENSITIVE_APPOPS = 1 << 9;
+    public static final int RISK_CAN_INSTALL_APPS = 1 << 10;
+    public static final int RISK_INSTALLED_OTHER_APPS = 1 << 11;
+    public static final int RISK_ORPHANED_INSTALLER = 1 << 12;
+
+    private static final float HIGH_CPU_BG_THRESHOLD = 5.0f;
+    private static final long HIGH_RAM_KB_THRESHOLD = 250L * 1024L;
+
+    // In production AOSP, move to an OEM-overlayable string-array resource:
+    //   R.array.config_trustedTaskInstallers
+    private static final Set<String> TRUSTED_INSTALLERS = Set.of(
+            "com.android.vending",
+            "com.google.android.packageinstaller",
+            "org.fdroid.fdroid"
+    );
 
     private static final Set<String> CORE_PROTECTED_PACKAGES = Set.of(
             "android",
@@ -111,7 +145,9 @@ public final class TaskManagerService extends SystemService {
     private long mLastSampleUptimeMs = 0L;
 
     private ActivityManager mActivityManager;
+    @SuppressWarnings("unused")
     private ActivityManagerInternal mAmInternal;
+    @SuppressWarnings("unused")
     private JobSchedulerInternal mJobInternal;
     private PackageManager mPackageManager;
     private AppOpsManager mAppOpsManager;
@@ -135,6 +171,11 @@ public final class TaskManagerService extends SystemService {
         publishBinderService("taskmanager", mBinder);
     }
 
+    @VisibleForTesting
+    IBinderService getBinderServiceForTest() {
+        return mBinder;
+    }
+
     private void enforceMonitorPermission() {
         mContext.enforceCallingOrSelfPermission(
                 PERMISSION_MONITOR_TASKS,
@@ -151,12 +192,14 @@ public final class TaskManagerService extends SystemService {
     private void enforceUserAccess(int targetUserId) {
         final int callingUid = Binder.getCallingUid();
         final int callingUser = UserHandle.getUserId(callingUid);
-        if (targetUserId != callingUser && targetUserId != UserHandle.USER_ALL) {
+        if (targetUserId != callingUser) {
             mContext.enforceCallingOrSelfPermission(
                     Manifest.permission.INTERACT_ACROSS_USERS_FULL,
                     "Cross-user task access requires INTERACT_ACROSS_USERS_FULL");
         }
     }
+
+    private record CpuSlice(float total, float user, float kernel) {}
 
     private final class IBinderService extends ITaskManagerService.Stub {
         @Override
@@ -178,10 +221,15 @@ public final class TaskManagerService extends SystemService {
             if (packageName == null || packageName.isBlank()) {
                 return Collections.emptyList();
             }
+            final int effectiveUser = userId == UserHandle.USER_ALL ? UserHandle.USER_SYSTEM : userId;
             final long token = Binder.clearCallingIdentity();
             try {
                 List<String> lines = new ArrayList<>();
                 lines.add("package=" + packageName + " user=" + userId);
+
+                final String installer = resolveInstallerPackage(packageName);
+                lines.add("installer=" + (installer != null ? installer : "none/unknown"));
+
                 List<RunningAppProcessInfo> running = mActivityManager.getRunningAppProcesses();
                 if (running != null) {
                     for (RunningAppProcessInfo p : running) {
@@ -190,6 +238,22 @@ public final class TaskManagerService extends SystemService {
                             lines.add("process pid=" + p.pid + " uid=" + p.uid + " name=" + p.processName);
                         }
                     }
+                }
+
+                List<RunningServiceInfo> services = mActivityManager.getRunningServices(MAX_RUNNING_SERVICES);
+                if (services != null) {
+                    for (RunningServiceInfo s : services) {
+                        if (s.service != null && packageName.equals(s.service.getPackageName())) {
+                            lines.add("service fg=" + s.foreground + " pid=" + s.pid
+                                    + " component=" + s.service.flattenToShortString());
+                        }
+                    }
+                }
+
+                Map<String, Set<String>> lineage = buildInstallerLineage(effectiveUser);
+                Set<String> children = lineage.getOrDefault(packageName, Set.of());
+                if (!children.isEmpty()) {
+                    lines.add("installedChildren=" + String.join(",", children));
                 }
                 return lines;
             } finally {
@@ -201,7 +265,7 @@ public final class TaskManagerService extends SystemService {
         public boolean stopPackageSafely(String packageName, int userId) {
             enforceStopPermission();
             enforceUserAccess(userId);
-            if (packageName == null || packageName.isBlank()) {
+            if (packageName == null || packageName.isBlank() || userId == UserHandle.USER_ALL) {
                 return false;
             }
             if (isProtectedPackage(packageName)) {
@@ -233,36 +297,34 @@ public final class TaskManagerService extends SystemService {
             }
             pw.println("TaskManagerService (native security task manager)");
             pw.println("Protected package count: " + CORE_PROTECTED_PACKAGES.size());
+            pw.println("Min sample interval (ms): " + MIN_SAMPLE_INTERVAL_MS);
         }
     }
 
     private List<TaskProcessInfo> buildSnapshotLocked(int userId, boolean includeSystemInternals) {
-        final Map<Integer, Float> cpuByPid = new HashMap<>();
-        synchronized (mLock) {
-            final long now = SystemClock.uptimeMillis();
-            if (mLastSampleUptimeMs == 0L || (now - mLastSampleUptimeMs) >= MIN_SAMPLE_INTERVAL_MS) {
-                mCpuTracker.update();
-                mLastSampleUptimeMs = now;
-            }
-            final int totalTime = Math.max(1,
-                    mCpuTracker.getLastUserTime() + mCpuTracker.getLastSystemTime()
-                            + mCpuTracker.getLastIoWaitTime() + mCpuTracker.getLastIrqTime()
-                            + mCpuTracker.getLastSoftIrqTime() + mCpuTracker.getLastIdleTime());
-            final int count = mCpuTracker.countStats();
-            for (int i = 0; i < count; i++) {
-                ProcessCpuTracker.Stats st = mCpuTracker.getStats(i);
-                if (st != null && st.working) {
-                    float pct = (100f * (st.rel_utime + st.rel_stime)) / totalTime;
-                    cpuByPid.put(st.pid, pct);
+        final Map<Integer, CpuSlice> cpuByPid = sampleCpuByPid();
+        final ActivityManager.MemoryInfo totalMem = new ActivityManager.MemoryInfo();
+        mActivityManager.getMemoryInfo(totalMem);
+        final long totalRamKb = Math.max(1L, totalMem.totalMem / 1024L);
+
+        final int settingsUser = userId == UserHandle.USER_ALL ? UserHandle.USER_SYSTEM : userId;
+        final Set<String> a11yPkgs = readEnabledComponentPackages(
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, settingsUser);
+        final Set<String> notifPkgs = readEnabledComponentPackages(
+                Settings.Secure.ENABLED_NOTIFICATION_LISTENERS, settingsUser);
+        final Set<String> adminPkgs = readActiveDeviceAdmins();
+        final Map<String, Set<String>> lineage = buildInstallerLineage(settingsUser);
+        final Set<String> installedPkgs = getInstalledPackageSet(settingsUser);
+
+        final Map<String, Integer> serviceCountByPkg = new HashMap<>();
+        List<RunningServiceInfo> services = mActivityManager.getRunningServices(MAX_RUNNING_SERVICES);
+        if (services != null) {
+            for (RunningServiceInfo s : services) {
+                if (s.service != null) {
+                    serviceCountByPkg.merge(s.service.getPackageName(), 1, Integer::sum);
                 }
             }
         }
-
-        final Set<String> a11yPkgs = readEnabledComponentPackages(
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, userId);
-        final Set<String> notifPkgs = readEnabledComponentPackages(
-                Settings.Secure.ENABLED_NOTIFICATION_LISTENERS, userId);
-        final Set<String> adminPkgs = readActiveDeviceAdmins();
 
         final List<RunningAppProcessInfo> running = mActivityManager.getRunningAppProcesses();
         if (running == null || running.isEmpty()) {
@@ -278,7 +340,8 @@ public final class TaskManagerService extends SystemService {
         final List<TaskProcessInfo> out = new ArrayList<>(running.size());
         for (int i = 0; i < running.size(); i++) {
             final RunningAppProcessInfo proc = running.get(i);
-            if (userId != UserHandle.USER_ALL && UserHandle.getUserId(proc.uid) != userId) {
+            final int procUser = UserHandle.getUserId(proc.uid);
+            if (userId != UserHandle.USER_ALL && procUser != userId) {
                 continue;
             }
             // Authoritative package resolution via RunningAppProcessInfo.pkgList.
@@ -291,32 +354,160 @@ public final class TaskManagerService extends SystemService {
                 continue;
             }
 
+            CpuSlice cpu = cpuByPid.getOrDefault(proc.pid, new CpuSlice(0f, 0f, 0f));
+            long ramKb = memInfos[i] != null ? memInfos[i].getTotalPss() : 0L;
+            String installer = resolveInstallerPackage(pkg);
+            boolean installerInstalled = installer != null && installedPkgs.contains(installer);
+            int childCount = lineage.getOrDefault(pkg, Set.of()).size();
+            boolean isSystem = isSystemPackage(pkg, procUser);
+            boolean isFg = proc.importance <= RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE;
+
+            int kind = isProtected ? KIND_CORE_SYSTEM : (isSystem ? KIND_SYSTEM_APP : KIND_USER_APP);
+            int safety = isProtected ? SAFETY_PROTECTED : (isSystem ? SAFETY_WARN_BEFORE_STOP : SAFETY_STOPPABLE);
+
+            int flags = 0;
+            if (!isProtected && !isFg && cpu.total() >= HIGH_CPU_BG_THRESHOLD) flags |= RISK_HIGH_CPU_BACKGROUND;
+            if (!isProtected && ramKb >= HIGH_RAM_KB_THRESHOLD) flags |= RISK_HIGH_RAM;
+            if (kind == KIND_USER_APP && !isSystem && !TRUSTED_INSTALLERS.contains(installer)) {
+                flags |= RISK_UNKNOWN_INSTALLER;
+            }
+            if (!isProtected && cpu.kernel() >= 2.0f && cpu.kernel() >= cpu.user() * 2.0f) {
+                flags |= RISK_ELEVATED_KERNEL_CPU;
+            }
+            if (a11yPkgs.contains(pkg)) flags |= RISK_ACCESSIBILITY_ACTIVE;
+            if (notifPkgs.contains(pkg)) flags |= RISK_NOTIFICATION_LISTENER_ACTIVE;
+            if (adminPkgs.contains(pkg)) flags |= RISK_DEVICE_ADMIN_ACTIVE;
+            if (isOpAllowed(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, proc.uid, pkg)) flags |= RISK_OVERLAY_ALLOWED;
+            if (isOpAllowed(AppOpsManager.OPSTR_REQUEST_INSTALL_PACKAGES, proc.uid, pkg)) flags |= RISK_CAN_INSTALL_APPS;
+            if (isOpAllowed(AppOpsManager.OPSTR_CAMERA, proc.uid, pkg)
+                    || isOpAllowed(AppOpsManager.OPSTR_RECORD_AUDIO, proc.uid, pkg)
+                    || isOpAllowed(AppOpsManager.OPSTR_READ_SMS, proc.uid, pkg)) {
+                flags |= RISK_SENSITIVE_APPOPS;
+            }
+            if (!TRUSTED_INSTALLERS.contains(pkg) && childCount > 0) flags |= RISK_INSTALLED_OTHER_APPS;
+            if (kind == KIND_USER_APP && !isSystem && installer != null
+                    && !TRUSTED_INSTALLERS.contains(installer) && !installerInstalled) {
+                flags |= RISK_ORPHANED_INSTALLER;
+            }
+
             TaskProcessInfo info = new TaskProcessInfo();
             info.pid = proc.pid;
             info.uid = proc.uid;
+            info.userId = procUser;
             info.processName = proc.processName;
             info.packageName = pkg;
-            info.cpuPercent = cpuByPid.getOrDefault(proc.pid, 0f);
-            info.ramKb = memInfos[i] != null ? memInfos[i].getTotalPss() : 0L;
-            info.installerPackage = resolveInstallerPackage(pkg);
-            info.isSystemApp = isSystemPackage(pkg, userId);
-            info.isForeground = proc.importance <= RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE;
-            info.safetyLevel = isProtected ? 0 /* PROTECTED */ : (info.isSystemApp ? 1 /* WARN */ : 2 /* STOPPABLE */);
-            // Risk bitmask mirrors RiskScorer / TaskModels.RiskFlag in core/.
-            int flags = 0;
-            if (a11yPkgs.contains(pkg)) flags |= (1 << 5);
-            if (notifPkgs.contains(pkg)) flags |= (1 << 6);
-            if (adminPkgs.contains(pkg)) flags |= (1 << 7);
+            info.installerPackage = installer;
+            info.installerStillInstalled = installerInstalled;
+            info.installedChildCount = childCount;
+            info.cpuPercent = cpu.total();
+            info.cpuUserPercent = cpu.user();
+            info.cpuKernelPercent = cpu.kernel();
+            info.ramKb = ramKb;
+            info.ramPercent = (100f * ramKb) / totalRamKb;
+            info.activeServiceCount = serviceCountByPkg.getOrDefault(pkg, 0);
+            info.isSystemApp = isSystem;
+            info.isForeground = isFg;
+            info.processKind = kind;
+            info.safetyLevel = safety;
             info.riskFlags = flags;
+            info.riskScore = computeRiskScore(isProtected, isSystem, flags);
             out.add(info);
         }
         return out;
     }
 
-    private boolean isProtectedPackage(String pkg) {
+    private Map<Integer, CpuSlice> sampleCpuByPid() {
+        final Map<Integer, CpuSlice> cpuByPid = new HashMap<>();
+        synchronized (mLock) {
+            final long now = SystemClock.uptimeMillis();
+            if (mLastSampleUptimeMs == 0L || (now - mLastSampleUptimeMs) >= MIN_SAMPLE_INTERVAL_MS) {
+                mCpuTracker.update();
+                mLastSampleUptimeMs = now;
+            }
+            final int totalTime = Math.max(1,
+                    mCpuTracker.getLastUserTime() + mCpuTracker.getLastSystemTime()
+                            + mCpuTracker.getLastIoWaitTime() + mCpuTracker.getLastIrqTime()
+                            + mCpuTracker.getLastSoftIrqTime() + mCpuTracker.getLastIdleTime());
+            final int count = mCpuTracker.countStats();
+            for (int i = 0; i < count; i++) {
+                ProcessCpuTracker.Stats st = mCpuTracker.getStats(i);
+                if (st != null && st.working) {
+                    float user = (100f * st.rel_utime) / totalTime;
+                    float kernel = (100f * st.rel_stime) / totalTime;
+                    cpuByPid.put(st.pid, new CpuSlice(user + kernel, user, kernel));
+                }
+            }
+        }
+        return cpuByPid;
+    }
+
+    @VisibleForTesting
+    static int computeRiskScore(boolean isProtected, boolean isSystem, int flags) {
+        if (isProtected) return 0;
+        int score = 0;
+        if ((flags & RISK_UNKNOWN_INSTALLER) != 0) score += 20;
+        if ((flags & RISK_ACCESSIBILITY_ACTIVE) != 0) score += isSystem ? 5 : 30;
+        if ((flags & RISK_NOTIFICATION_LISTENER_ACTIVE) != 0) score += isSystem ? 5 : 22;
+        if ((flags & RISK_DEVICE_ADMIN_ACTIVE) != 0) score += isSystem ? 5 : 25;
+        if ((flags & RISK_OVERLAY_ALLOWED) != 0) score += isSystem ? 2 : 12;
+        if ((flags & RISK_CAN_INSTALL_APPS) != 0) score += isSystem ? 2 : 12;
+        if ((flags & RISK_INSTALLED_OTHER_APPS) != 0) score += isSystem ? 4 : 20;
+        if ((flags & RISK_ORPHANED_INSTALLER) != 0) score += 18;
+        if ((flags & RISK_HIGH_CPU_BACKGROUND) != 0) score += 18;
+        if ((flags & RISK_ELEVATED_KERNEL_CPU) != 0) score += 10;
+        if ((flags & RISK_SENSITIVE_APPOPS) != 0 && !isSystem) score += 8;
+        if ((flags & RISK_HIGH_RAM) != 0) score += isSystem ? 2 : 5;
+        if (!isSystem && (flags & RISK_UNKNOWN_INSTALLER) != 0
+                && (flags & (RISK_ACCESSIBILITY_ACTIVE | RISK_NOTIFICATION_LISTENER_ACTIVE | RISK_DEVICE_ADMIN_ACTIVE)) != 0) {
+            score += 20;
+        }
+        if (!isSystem && (flags & RISK_CAN_INSTALL_APPS) != 0
+                && (flags & (RISK_UNKNOWN_INSTALLER | RISK_INSTALLED_OTHER_APPS | RISK_ACCESSIBILITY_ACTIVE | RISK_DEVICE_ADMIN_ACTIVE)) != 0) {
+            score += 20;
+        }
+        return Math.min(100, score);
+    }
+
+    private boolean isOpAllowed(String opStr, int uid, String pkg) {
+        if (mAppOpsManager == null) return false;
+        try {
+            return mAppOpsManager.unsafeCheckOpNoThrow(opStr, uid, pkg) == AppOpsManager.MODE_ALLOWED;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private Set<String> getInstalledPackageSet(int userId) {
+        Set<String> set = new HashSet<>();
+        List<PackageInfo> installed = mPackageManager.getInstalledPackagesAsUser(0, userId);
+        if (installed != null) {
+            for (PackageInfo pi : installed) {
+                set.add(pi.packageName);
+            }
+        }
+        return set;
+    }
+
+    private Map<String, Set<String>> buildInstallerLineage(int userId) {
+        Map<String, Set<String>> children = new HashMap<>();
+        List<PackageInfo> installed = mPackageManager.getInstalledPackagesAsUser(0, userId);
+        if (installed == null) return children;
+        for (PackageInfo pi : installed) {
+            String installer = resolveInstallerPackage(pi.packageName);
+            if (installer != null && !installer.isBlank()) {
+                children.computeIfAbsent(installer, ignored -> new TreeSet<>()).add(pi.packageName);
+            }
+        }
+        return children;
+    }
+
+    @VisibleForTesting
+    static boolean isProtectedPackage(String pkg) {
         return CORE_PROTECTED_PACKAGES.contains(pkg)
                 || pkg.startsWith("com.android.networkstack.")
-                || pkg.startsWith("com.google.android.networkstack.");
+                || pkg.startsWith("com.google.android.networkstack.")
+                || pkg.startsWith("android.process.")
+                || pkg.startsWith("com.google.process.");
     }
 
     private boolean isSystemPackage(String pkg, int userId) {

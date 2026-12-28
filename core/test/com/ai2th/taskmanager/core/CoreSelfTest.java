@@ -668,6 +668,12 @@ public final class CoreSelfTest {
                 NetworkAgentInfo{ ni{MOBILE[LTE] CONNECTED} nc{[ Transports: CELLULAR Capabilities: INTERNET&NOT_VPN&VALIDATED ]} }
                 """);
         assertTrue(!noVpn.vpnActive(), "NOT_VPN must NOT falsely report VPN active");
+        assertTrue(DashboardServer.isNoDeviceError("adb failed (1): error: no devices/emulators found"),
+                "no devices error classified for 503 NO_DEVICE");
+        assertTrue(DashboardServer.isNoDeviceError("error: device unauthorized."),
+                "unauthorized error classified for 503 NO_DEVICE");
+        assertTrue(!DashboardServer.isNoDeviceError("NullPointerException"),
+                "generic error not misclassified as NO_DEVICE");
 
         var usage = SystemVitalsParser.parseUsageStats("""
                   package=com.google.android.youtube totalTimeUsed="3:18:46" lastTimeUsed="2026-12-25 17:37:05" totalTimeVisible="3:21:05" lastTimeVisible="2026-12-25 17:37:06" lastTimeComponentUsed="2026-12-25 17:31:29" totalTimeFS="03:51" lastTimeFS="2026-12-25 17:36:34" appLaunchCount=7

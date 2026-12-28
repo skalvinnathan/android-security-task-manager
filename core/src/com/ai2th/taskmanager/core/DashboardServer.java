@@ -119,8 +119,7 @@ public final class DashboardServer {
                 DashboardData data = provider.fetch();
                 sendText(ex, 200, "application/json; charset=utf-8", buildDashboardJson(data));
             } catch (Exception e) {
-                sendText(ex, 500, "application/json; charset=utf-8",
-                        "{\"error\":\"" + JsonFormatter.escape(e.getMessage()) + "\"}");
+                sendAdbAwareError(ex, e);
             }
         });
 
@@ -137,8 +136,7 @@ public final class DashboardServer {
                         pkg, data.packages(), data.lineage(), data.snapshot().securityPosture());
                 sendText(ex, 200, "application/json; charset=utf-8", buildUninstallPlanJson(plan));
             } catch (Exception e) {
-                sendText(ex, 500, "application/json; charset=utf-8",
-                        "{\"error\":\"" + JsonFormatter.escape(e.getMessage()) + "\"}");
+                sendAdbAwareError(ex, e);
             }
         });
 
@@ -171,8 +169,7 @@ public final class DashboardServer {
                         "{\"decision\":\"" + check.decision() + "\",\"executed\":" + confirm + ",\"reason\":\""
                                 + JsonFormatter.escape(check.reason()) + "\"}");
             } catch (Exception e) {
-                sendText(ex, 500, "application/json; charset=utf-8",
-                        "{\"error\":\"" + JsonFormatter.escape(e.getMessage()) + "\"}");
+                sendAdbAwareError(ex, e);
             }
         });
 
@@ -197,8 +194,7 @@ public final class DashboardServer {
                 sendText(ex, 200, "application/json; charset=utf-8",
                         "{\"executed\":" + confirm + ",\"op\":\"" + JsonFormatter.escape(op) + "\"}");
             } catch (Exception e) {
-                sendText(ex, 500, "application/json; charset=utf-8",
-                        "{\"error\":\"" + JsonFormatter.escape(e.getMessage()) + "\"}");
+                sendAdbAwareError(ex, e);
             }
         });
 
@@ -231,8 +227,7 @@ public final class DashboardServer {
                 sendText(ex, 200, "application/json; charset=utf-8",
                         "{\"executed\":" + confirm + ",\"status\":\"" + plan.status() + "\"}");
             } catch (Exception e) {
-                sendText(ex, 500, "application/json; charset=utf-8",
-                        "{\"error\":\"" + JsonFormatter.escape(e.getMessage()) + "\"}");
+                sendAdbAwareError(ex, e);
             }
         });
 
@@ -459,6 +454,26 @@ public final class DashboardServer {
             }
         }
         return out;
+    }
+
+    static boolean isNoDeviceError(String message) {
+        if (message == null) return false;
+        String lower = message.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("no devices/emulators found")
+                || lower.contains("device offline")
+                || lower.contains("device unauthorized")
+                || lower.contains("device '") && lower.contains("' not found");
+    }
+
+    private static void sendAdbAwareError(HttpExchange ex, Exception e) throws IOException {
+        String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+        if (isNoDeviceError(msg)) {
+            sendText(ex, 503, "application/json; charset=utf-8",
+                    "{\"code\":\"NO_DEVICE\",\"error\":\"No Android device connected. Connect via USB or wireless debugging and authorize ADB, then click Refresh.\"}");
+        } else {
+            sendText(ex, 500, "application/json; charset=utf-8",
+                    "{\"code\":\"ERROR\",\"error\":\"" + JsonFormatter.escape(msg) + "\"}");
+        }
     }
 
     private static void sendText(HttpExchange ex, int code, String contentType, String body) throws IOException {

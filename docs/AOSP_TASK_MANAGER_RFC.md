@@ -108,6 +108,8 @@ Captured read-only from connected test device (`2201117PI`):
   - `aosp-patches/TaskProcessInfo.aidl`
   - `aosp-patches/ITaskManagerService.aidl`
   - `aosp-patches/TaskManagerService.java`
+  - `aosp-patches/TaskManagerServiceTest.java`
+- Ready-to-paste upstream submission packet: `docs/UPSTREAM_PROPOSAL.md`
 
 ## 9. Future Features (Post-v1.0 Roadmap)
 

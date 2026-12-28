@@ -256,6 +256,7 @@
         <option value="10">Auto: 10s</option>
         <option value="30">Auto: 30s</option>
       </select>
+      <button class="btn" id="btnExportCsv" title="Export active table as CSV">Export CSV</button>
       <button class="btn" id="btnExport">Export JSON</button>
       <button class="btn" id="btnRefresh">Refresh</button>
       <button class="btn danger" id="btnEndTask" disabled>End task</button>
@@ -394,7 +395,23 @@ async function loadSnapshot() {
   try {
     document.getElementById("btnRefresh").textContent = "Syncing…";
     const res = await fetch("/api/snapshot", { cache: "no-store" });
-    if (!res.ok) throw new Error("HTTP " + res.status);
+    if (!res.ok) {
+      let errPayload = null;
+      try { errPayload = await res.json(); } catch (_) {}
+      if (res.status === 503 && errPayload?.code === "NO_DEVICE") {
+        document.getElementById("liveDot").style.background = "var(--warn)";
+        document.getElementById("statusLabel").textContent = "No device connected";
+        document.getElementById("viewSub").textContent = "Waiting for an authorized Android device over ADB";
+        document.getElementById("viewBody").className = "scroll-pane";
+        document.getElementById("viewBody").innerHTML = `<div class="card" style="max-width:560px;margin:48px auto;text-align:center;padding:28px">
+          <div style="font-size:17px;font-weight:600;margin-bottom:8px">No Android Device Connected</div>
+          <div class="card-note" style="font-size:13px;line-height:1.55;margin-bottom:18px">${esc(errPayload.error)}</div>
+          <button class="btn primary" onclick="loadSnapshot()">Check again</button>
+        </div>`;
+        return;
+      }
+      throw new Error(errPayload?.error || ("HTTP " + res.status));
+    }
     STATE = await res.json();
     const totalCpu = Math.min(100, STATE.apps.reduce((s, a) => s + (a.cpu || 0), 0));
     CPU_HISTORY.push(totalCpu);
@@ -769,9 +786,10 @@ function renderDrawer() {
       </div>
       <button class="btn" onclick="selectPkg(null)">&times;</button>
     </div>
-    <div class="drawer-actions">
+    <div class="drawer-actions" style="grid-template-columns:1fr 1fr 1fr">
       <button class="btn danger" ${app.safety === "PROTECTED" ? "disabled" : ""} onclick="promptEndTask('${esc(app.package)}')">End task</button>
-      <button class="btn primary" onclick="loadUninstallPlan('${esc(app.package)}')">Uninstall plan</button>
+      <button class="btn primary" onclick="loadUninstallPlan('${esc(app.package)}')">Uninstall</button>
+      <button class="btn" onclick="copyTraceReport('${esc(app.package)}')">Copy trace</button>
     </div>
     <div class="drawer-sec">
       <div class="sec-title">Risk Assessment</div>
@@ -858,6 +876,55 @@ document.getElementById("autoRefresh").addEventListener("change", e => {
   clearInterval(REFRESH_TIMER);
   const secs = Number(e.target.value);
   if (secs > 0) REFRESH_TIMER = setInterval(loadSnapshot, secs * 1000);
+});
+function csvEsc(v) {
+  const s = String(v ?? "");
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+function copyTraceReport(pkg) {
+  const a = STATE?.apps.find(x => x.package === pkg);
+  if (!a) return;
+  const lines = [
+    `Android Security Task Manager — Forensic Trace`,
+    `Package: ${a.package} (UID ${a.uid}, ${a.kind}, Safety: ${a.safety})`,
+    `Installer: ${a.installer || "none/unknown"} (${a.installerStillInstalled ? "installed" : "not installed"})`,
+    `CPU: ${a.cpu.toFixed(1)}% (user ${a.cpuUser.toFixed(1)}%, kernel ${a.cpuKernel.toFixed(1)}%) | RAM: ${fmtMb(a.ramKb)} (${a.ramPercent.toFixed(1)}%)`,
+    `Risk: ${a.riskScore}/100 (${a.riskSeverity})`,
+    ...a.riskReasons.map(r => `  - ${r}`),
+    `Processes (${a.pids.length}):`,
+    ...a.pids.map(p => `  - PID ${p.pid}: ${p.name} (${p.cpu.toFixed(1)}%, ${fmtMb(p.ramKb)})${p.traced ? " [traced]" : ""}`),
+    `Installed Children: ${a.children.length ? a.children.join(", ") : "none"}`
+  ];
+  navigator.clipboard?.writeText(lines.join("\n")).then(() => toast("Copied forensic trace report."));
+}
+document.getElementById("btnExportCsv").addEventListener("click", () => {
+  if (!STATE) { toast("No snapshot loaded yet.", true); return; }
+  let rows = [];
+  if (ACTIVE_TAB === "details") {
+    rows.push(["Name","PID","Status","UID","CPU%","RAM_KB","Arch","Owner"]);
+    for (const a of STATE.apps) for (const p of a.pids) {
+      rows.push([p.name, p.pid, a.isForeground ? "Foreground" : "Running", a.uid, p.cpu.toFixed(1), p.ramKb, STATE.device.abi, a.package]);
+    }
+  } else if (ACTIVE_TAB === "history") {
+    rows.push(["Package","Foreground","BgServiceFS","Launches","LastUsed","StealthBG"]);
+    for (const r of (STATE.appHistory || [])) rows.push([r.package, r.fgTime, r.fsTime, r.launches, r.lastUsed, r.stealth]);
+  } else if (ACTIVE_TAB === "startup") {
+    rows.push(["Package","Origin","Priority","Component"]);
+    for (const r of STATE.startup) rows.push([r.package, r.isSystem ? "System" : "User", r.priority, r.component]);
+  } else if (ACTIVE_TAB === "services") {
+    rows.push(["Owner","PID","User","Status","Component"]);
+    for (const s of STATE.services) rows.push([s.owner, s.pid, "u" + s.userId, s.status, s.component]);
+  } else {
+    rows.push(["Package","UID","Kind","Safety","RiskScore","Severity","CPU%","RAM_MB","RAM%","Services","Jobs","Installer","Reasons"]);
+    for (const a of STATE.apps) rows.push([a.package, a.uid, a.kind, a.safety, a.riskScore, a.riskSeverity, a.cpu.toFixed(1), (a.ramKb/1024).toFixed(1), a.ramPercent.toFixed(1), a.serviceCount, a.jobCount, a.installer || "", a.riskReasons.join(" | ")]);
+  }
+  const csv = rows.map(r => r.map(csvEsc).join(",")).join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `android-task-manager-${ACTIVE_TAB}-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`;
+  a.click();
+  toast(`Exported ${ACTIVE_TAB} CSV (${rows.length - 1} rows).`);
 });
 document.getElementById("btnExport").addEventListener("click", () => {
   if (!STATE) return;
