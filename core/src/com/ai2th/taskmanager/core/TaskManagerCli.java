@@ -225,6 +225,7 @@ public final class TaskManagerCli {
         String batteryRaw = runAdbBestEffort("shell", "dumpsys", "battery");
         String storageRaw = runAdbBestEffort("shell", "df", "-k", "/data");
         String netRaw = runAdbBestEffort("shell", "dumpsys", "connectivity");
+        String netstatsRaw = runAdbBestEffort("shell", "dumpsys", "netstats", "detail");
         String usageRaw = runAdbBestEffort("shell", "dumpsys", "usagestats");
         String coresRaw = runAdbBestEffort("shell", "nproc");
         String abi = runAdbBestEffort("shell", "getprop", "ro.product.cpu.abi").trim();
@@ -246,6 +247,7 @@ public final class TaskManagerCli {
                 SystemVitalsParser.parseBattery(batteryRaw),
                 SystemVitalsParser.parseStorage(storageRaw),
                 SystemVitalsParser.parseNetwork(netRaw),
+                NetworkUsageParser.parseNetstatsDetail(netstatsRaw),
                 SystemVitalsParser.parseUsageStats(usageRaw),
                 SystemVitalsParser.parseCpuCores(coresRaw),
                 abi.isEmpty() ? "unknown" : abi,

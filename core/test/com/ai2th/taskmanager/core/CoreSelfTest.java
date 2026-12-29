@@ -712,6 +712,8 @@ public final class CoreSelfTest {
                 "demo highlights orphaned payload");
         String demoJson = DashboardServer.buildDashboardJson(demo);
         assertTrue(demoJson.contains("com.example.cryptominer"), "demo JSON includes miner");
+        assertTrue(demoJson.contains("\"netTxBytes\":50500000"), "demo JSON exposes per-UID network Tx bytes");
+        assertTrue(demoJson.contains("\"netBgBytes\":120900000"), "demo JSON exposes orphan background bytes");
     }
 
     private static AppTaskSummary findById(TaskSnapshot snap, String id) {

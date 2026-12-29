@@ -353,6 +353,15 @@ const PALETTE = ["#2563eb","#7c3aed","#0891b2","#059669","#d97706","#dc2626","#d
 const fmtMb = kb => (kb / 1024).toFixed(1) + " MB";
 const fmtGb = kb => (kb / (1024 * 1024)).toFixed(2) + " GB";
 const fmtK = kb => kb.toLocaleString() + " K";
+function fmtBytes(b) {
+  if (b == null) return "—";
+  if (b < 1024) return b + " B";
+  const kb = b / 1024;
+  if (kb < 1024) return kb.toFixed(1) + " KB";
+  const mb = kb / 1024;
+  if (mb < 1024) return mb.toFixed(1) + " MB";
+  return (mb / 1024).toFixed(2) + " GB";
+}
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]));
 
 function colorFor(name) {
@@ -821,6 +830,8 @@ function renderDrawer() {
       <div class="kv-row"><span>Installer</span><span>${esc(app.installer || "none/unknown")} (${app.installerStillInstalled ? "installed" : "not installed"})</span></div>
       <div class="kv-row"><span>Installed children</span><span>${app.children.length}</span></div>
       <div class="kv-row"><span>Safety</span><span class="safety-${app.safety}">${app.safety.replace(/_/g," ")}</span></div>
+      <div class="kv-row"><span>Network (Rx / Tx)</span><span class="mono">${app.netRxBytes != null ? `${fmtBytes(app.netRxBytes)} / ${fmtBytes(app.netTxBytes)}` : "— (restricted)"}</span></div>
+      ${app.netBgBytes != null && app.netBgBytes > 0 ? `<div class="kv-row"><span>Background Data</span><span class="mono" style="color:${app.netBgBytes > 20*1024*1024 ? "var(--high)" : "var(--muted)"}">${fmtBytes(app.netBgBytes)}</span></div>` : ""}
       ${canInstall ? `<div class="list-item" style="display:flex;justify-content:space-between;align-items:center"><span style="color:var(--warn)">REQUEST_INSTALL_PACKAGES</span><button class="btn danger" style="padding:2px 8px;font-size:11px" onclick="promptRevokeOp('${esc(app.package)}','REQUEST_INSTALL_PACKAGES')">Revoke</button></div>` : ""}
       ${canOverlay ? `<div class="list-item" style="display:flex;justify-content:space-between;align-items:center"><span style="color:var(--warn)">SYSTEM_ALERT_WINDOW</span><button class="btn danger" style="padding:2px 8px;font-size:11px" onclick="promptRevokeOp('${esc(app.package)}','SYSTEM_ALERT_WINDOW')">Revoke</button></div>` : ""}
     </div>
@@ -909,6 +920,7 @@ function copyTraceReport(pkg) {
     `Package: ${a.package} (UID ${a.uid}, ${a.kind}, Safety: ${a.safety})`,
     `Installer: ${a.installer || "none/unknown"} (${a.installerStillInstalled ? "installed" : "not installed"})`,
     `CPU: ${a.cpu.toFixed(1)}% (user ${a.cpuUser.toFixed(1)}%, kernel ${a.cpuKernel.toFixed(1)}%) | RAM: ${fmtMb(a.ramKb)} (${a.ramPercent.toFixed(1)}%)`,
+    `Network: ${a.netRxBytes != null ? `Rx ${fmtBytes(a.netRxBytes)} / Tx ${fmtBytes(a.netTxBytes)} (Bg ${fmtBytes(a.netBgBytes || 0)})` : "unavailable"}`,
     `Risk: ${a.riskScore}/100 (${a.riskSeverity})`,
     ...a.riskReasons.map(r => `  - ${r}`),
     `Processes (${a.pids.length}):`,

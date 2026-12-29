@@ -2,6 +2,7 @@ package com.ai2th.taskmanager.core;
 
 import com.ai2th.taskmanager.core.InstallerLineage.LineageReport;
 import com.ai2th.taskmanager.core.InstallerLineage.UninstallPlan;
+import com.ai2th.taskmanager.core.NetworkUsageParser.UidNetworkUsage;
 import com.ai2th.taskmanager.core.StartupReceiverParser.AndroidUserInfo;
 import com.ai2th.taskmanager.core.StartupReceiverParser.StartupReceiverInfo;
 import com.ai2th.taskmanager.core.SystemVitalsParser.AppUsageRecord;
@@ -74,6 +75,7 @@ public final class DashboardServer {
             BatteryInfo battery,
             StorageInfo storage,
             NetworkInfo network,
+            Map<Integer, UidNetworkUsage> networkUsageByUid,
             List<AppUsageRecord> appHistory,
             int cpuCores,
             String deviceAbi,
@@ -338,6 +340,10 @@ public final class DashboardServer {
             sb.append("\"jobCount\":").append(a.scheduledJobs().size()).append(",");
             sb.append("\"activeJobCount\":").append(a.activeJobCount()).append(",");
             sb.append("\"wakeLockCount\":").append(a.wakeLocks().size()).append(",");
+            UidNetworkUsage netUse = data.networkUsageByUid() != null ? data.networkUsageByUid().get(a.uid()) : null;
+            sb.append("\"netRxBytes\":").append(netUse != null ? Long.toString(netUse.rxBytes()) : "null").append(",");
+            sb.append("\"netTxBytes\":").append(netUse != null ? Long.toString(netUse.txBytes()) : "null").append(",");
+            sb.append("\"netBgBytes\":").append(netUse != null ? Long.toString(netUse.bgTotalBytes()) : "null").append(",");
             sb.append("\"riskScore\":").append(a.riskAssessment().score()).append(",");
             sb.append("\"riskSeverity\":\"").append(a.riskAssessment().severity().name()).append("\",");
             appendJsonStrArray(sb, "riskFlags", a.riskFlags().stream().map(RiskFlag::name).sorted().toList());

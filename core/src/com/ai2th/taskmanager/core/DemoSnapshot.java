@@ -166,6 +166,12 @@ public final class DemoSnapshot {
                 new BatteryInfo(78, 34.2, "Discharging", "Good", "Battery"),
                 new StorageInfo(128_000_000L, 68_400_000L, 59_600_000L, 53, "/data"),
                 new NetworkInfo("DEMO-1", true, "dns.quad9.net", false),
+                Map.of(
+                        10310, new NetworkUsageParser.UidNetworkUsage(10310, 148_500_000L, 12_400_000L, 8_200_000L, 1_100_000L),
+                        10480, new NetworkUsageParser.UidNetworkUsage(10480, 22_000_000L, 4_800_000L, 21_500_000L, 4_700_000L),
+                        10481, new NetworkUsageParser.UidNetworkUsage(10481, 6_400_000L, 50_500_000L, 6_400_000L, 50_500_000L),
+                        10482, new NetworkUsageParser.UidNetworkUsage(10482, 3_100_000L, 117_800_000L, 3_100_000L, 117_800_000L)
+                ),
                 history,
                 8,
                 "arm64-v8a",

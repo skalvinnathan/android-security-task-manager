@@ -14,6 +14,8 @@ import android.app.ActivityManager.RunningServiceInfo;
 import android.app.ActivityManagerInternal;
 import android.app.AppOpsManager;
 import android.app.admin.DevicePolicyManager;
+import android.app.usage.NetworkStats;
+import android.app.usage.NetworkStatsManager;
 import android.app.taskmanager.ITaskManagerService;
 import android.app.taskmanager.TaskProcessInfo;
 import android.content.ComponentName;
@@ -152,6 +154,7 @@ public final class TaskManagerService extends SystemService {
     private PackageManager mPackageManager;
     private AppOpsManager mAppOpsManager;
     private DevicePolicyManager mDevicePolicyManager;
+    private NetworkStatsManager mNetworkStatsManager;
 
     private final IBinderService mBinder = new IBinderService();
 
@@ -166,6 +169,7 @@ public final class TaskManagerService extends SystemService {
         mPackageManager = mContext.getPackageManager();
         mAppOpsManager = mContext.getSystemService(AppOpsManager.class);
         mDevicePolicyManager = mContext.getSystemService(DevicePolicyManager.class);
+        mNetworkStatsManager = mContext.getSystemService(NetworkStatsManager.class);
         mAmInternal = LocalServices.getService(ActivityManagerInternal.class);
         mJobInternal = LocalServices.getService(JobSchedulerInternal.class);
         publishBinderService("taskmanager", mBinder);
@@ -313,6 +317,7 @@ public final class TaskManagerService extends SystemService {
         final Set<String> notifPkgs = readEnabledComponentPackages(
                 Settings.Secure.ENABLED_NOTIFICATION_LISTENERS, settingsUser);
         final Set<String> adminPkgs = readActiveDeviceAdmins();
+        final Map<Integer, long[]> netByUid = queryRecentUidNetworkBytes();
         final InstalledPackageIndex pkgIndex = buildInstalledPackageIndex(settingsUser);
         final Map<String, Set<String>> lineage = pkgIndex.childrenByInstaller();
         final Set<String> installedPkgs = pkgIndex.installedPackages();
@@ -405,6 +410,9 @@ public final class TaskManagerService extends SystemService {
             info.cpuKernelPercent = cpu.kernel();
             info.ramKb = ramKb;
             info.ramPercent = (100f * ramKb) / totalRamKb;
+            long[] rxTx = netByUid.get(proc.uid);
+            info.netRxBytes = rxTx != null ? rxTx[0] : 0L;
+            info.netTxBytes = rxTx != null ? rxTx[1] : 0L;
             info.activeServiceCount = serviceCountByPkg.getOrDefault(pkg, 0);
             info.isSystemApp = isSystem;
             info.isForeground = isFg;
@@ -467,6 +475,32 @@ public final class TaskManagerService extends SystemService {
             score += 20;
         }
         return Math.min(100, score);
+    }
+
+    /** Sums last 24h Wi-Fi + Cellular Rx/Tx bytes per UID via NetworkStatsManager. */
+    private Map<Integer, long[]> queryRecentUidNetworkBytes() {
+        final Map<Integer, long[]> out = new HashMap<>();
+        if (mNetworkStatsManager == null) {
+            return out;
+        }
+        final long end = System.currentTimeMillis();
+        final long start = end - 86_400_000L;
+        final NetworkStats.Bucket bucket = new NetworkStats.Bucket();
+        for (int netType : new int[] {
+                android.net.ConnectivityManager.TYPE_WIFI,
+                android.net.ConnectivityManager.TYPE_MOBILE }) {
+            try (NetworkStats stats = mNetworkStatsManager.querySummary(netType, null, start, end)) {
+                while (stats != null && stats.hasNextBucket()) {
+                    stats.getNextBucket(bucket);
+                    long[] acc = out.computeIfAbsent(bucket.getUid(), ignored -> new long[2]);
+                    acc[0] += bucket.getRxBytes();
+                    acc[1] += bucket.getTxBytes();
+                }
+            } catch (RuntimeException | android.os.RemoteException ignored) {
+                // Skip unavailable transport gracefully (e.g., Wi-Fi-only device).
+            }
+        }
+        return out;
     }
 
     private boolean isOpAllowed(String opStr, int uid, String pkg) {
