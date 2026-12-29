@@ -47,7 +47,7 @@ Use the same summary above and highlight:
 
 ## 3. Gerrit Split CL Checklist (Linux Build VM)
 
-1. Sign Individual Google CLA (`https://cla.developers.google.com/`).
+1. ~~Sign Individual Google CLA (`https://cla.developers.google.com/`)~~ — Done (`skalvinnathan@gmail.com`).
 2. ~~Replace `bug: "000000000"` in `aosp-patches/task_manager.aconfig`~~ — Done: tracking issue [#601202619](https://issuetracker.google.com/issues/601202619).
 3. Split into 4 atomic CLs targeting `android-latest-release`:
    - **CL 1:** `task_manager.aconfig` + `Android.bp`
