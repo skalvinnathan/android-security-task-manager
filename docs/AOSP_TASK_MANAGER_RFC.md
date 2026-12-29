@@ -1,7 +1,7 @@
 # RFC: Native User-Facing Task Manager for Android (AOSP)
 
-- **Status:** Draft v0.1 (Core design & data model)
-- **Targets:** AOSP (`android-latest-release` via Gerrit, trunk-stable) and/or open-source AOSP forks (LineageOS, crDroid)
+- **Status:** Proposed upstream (Issue Tracker [#601202619](https://issuetracker.google.com/issues/601202619))
+- **Targets:** AOSP (`android-latest-release` via Gerrit, trunk-stable) and/or open-source AOSP forks (GrapheneOS, LineageOS, crDroid)
 - **Core Modules:** `frameworks/base`, `packages/SystemUI`, `packages/apps/Settings`
 
 ## 1. Problem Statement

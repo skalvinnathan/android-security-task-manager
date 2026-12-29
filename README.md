@@ -88,9 +88,11 @@ java -cp out com.ai2th.taskmanager.core.TaskManagerCli --watch=5 --sort=score
 java -cp out com.ai2th.taskmanager.core.TaskManagerCli --stop=com.nothing.smartcenter
 ```
 
-## Before Uploading to AOSP Gerrit
+## Upstream Tracking & Before Uploading to AOSP Gerrit
+
+- **Android Issue Tracker:** https://issuetracker.google.com/issues/601202619 (`b/601202619`)
 
 **Do NOT upload `aosp-patches/` directly to Gerrit untested.** On a Linux AOSP checkout (~64 GB RAM, ~400 GB+ SSD):
-1. Replace the placeholder `bug:` ID in `aosp-patches/task_manager.aconfig`.
-2. Build with `m services` and add `atest` coverage.
-3. Verify on Cuttlefish or a flashed test device and include real `Test:` lines in each CL.
+1. Sign the Individual Google CLA (`https://cla.developers.google.com/`).
+2. Build with `m services` and run `atest TaskManagerServiceTest`.
+3. Verify on Cuttlefish or a flashed test device and include `Bug: 601202619` and real `Test:` lines in each CL.
